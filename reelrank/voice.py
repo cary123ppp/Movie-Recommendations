@@ -48,11 +48,11 @@ def kokoro(text, out_wav, vcfg, models_dir):
 
 def elevenlabs(text, out_wav, vcfg):
     import urllib.error
-    vid = vcfg.get("elevenlabs_voice_id") or "JJCR1UICgHnHljtvu5uF"      # "Don - Movie Trailer Narrator" if none set
+    vid = vcfg.get("elevenlabs_voice_id") or "k7UWtAf3INdUFD3oosvR"      # "铁嗓旁白" (ReelRank narrator) if none set
     body = json.dumps(dict(text=text, model_id=vcfg.get("elevenlabs_model") or "eleven_multilingual_v2",
-                           voice_settings=dict(stability=float(vcfg.get("stability", 0.45)), similarity_boost=0.8,
-                                               style=float(vcfg.get("style", 0.25)), use_speaker_boost=True,
-                                               speed=float(vcfg.get("speed", 1.1))))).encode()
+                           voice_settings=dict(stability=float(vcfg.get("stability", 0.6)), similarity_boost=float(vcfg.get("similarity", 0.7)),
+                                               style=float(vcfg.get("style", 0.15)), use_speaker_boost=bool(vcfg.get("speaker_boost", False)),
+                                               speed=float(vcfg.get("speed", 1.05))))).encode()
     req = urllib.request.Request(f"https://api.elevenlabs.io/v1/text-to-speech/{vid}/with-timestamps",
                                  data=body, headers={"xi-api-key": vcfg["elevenlabs_key"], "Content-Type": "application/json"})
     try:
@@ -105,7 +105,8 @@ def synth_all(items, cfg, work):
     work = Path(work); work.mkdir(parents=True, exist_ok=True)
     vcfg = cfg["voice"]; models = Path(cfg["cache_dir"]) / "models"
     sig = json.dumps([vcfg.get("engine"), vcfg.get("kokoro_voice"), vcfg.get("kokoro_speed"), vcfg.get("elevenlabs_voice_id"),
-                      vcfg.get("elevenlabs_model"), vcfg.get("stability"), vcfg.get("style"), vcfg.get("speed")])
+                      vcfg.get("elevenlabs_model"), vcfg.get("stability"), vcfg.get("style"), vcfg.get("speed"),
+                      vcfg.get("similarity"), vcfg.get("speaker_boost")])
     meta_f = work / "vo.json"; meta = json.loads(meta_f.read_text(encoding="utf-8")) if meta_f.exists() else {}
     for key, text in items:
         wav = work / f"vo_{key}.wav"

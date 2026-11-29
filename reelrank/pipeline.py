@@ -422,8 +422,10 @@ def write_env(path, g, sr=1000):
     sf.write(str(path), g, sr, subtype="FLOAT")
 
 
-VO_FX = ("highpass=f=70,acompressor=threshold=-24dB:ratio=3:attack=8:release=120:makeup=3,"
-         "acompressor=threshold=-14dB:ratio=6:attack=1:release=40:makeup=2")   # natural voice, dense and steady (no coloring)
+VO_FX = ("highpass=f=70,agate=threshold=0.025:ratio=2:range=0.3:attack=5:release=60:knee=4,"
+         "acompressor=threshold=-22dB:ratio=3:attack=6:release=250:makeup=3")
+# natural voice: quiet sentence tails (vocal fry) are pulled down first, then a slow compressor keeps the level steady
+# without lifting those tails back up
 VO_GAIN = 1.4       # narration sits clearly on top of film sound and music
 
 
