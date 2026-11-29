@@ -1,5 +1,6 @@
 """Command line.
 
+  python -m reelrank review scripts/my_script.txt    script check: suggestions in scripts/my_script.review.md
   python -m reelrank plan  scripts/my_script.txt     free-form script -> episodes/<slug>.yaml (edit plan, review it)
   python -m reelrank check episodes/x.yaml           look up films + trailers only
   python -m reelrank build episodes/x.yaml           make the 16:9 and 9:16 videos
@@ -21,6 +22,8 @@ def plan(a, cfg):
     if not cfg.get("tmdb_token"): sys.exit("No TMDB token in config.yaml")
     metas, sources = pipeline.prepare_films(ep, cfg)
     pipeline.resolve_originals(ep, cfg, sources)
+    from . import beats
+    beats.annotate(cfg, ep, pipeline.sentences, cfg["cache_dir"])
     out = dict(slug=ep["slug"], hook=ep["hook"], cold_open=False, films=[], outro=ep["outro"])
     if ep.get("_music"): out["music"] = ep["_music"]
     if ep.get("_cold"):
@@ -33,6 +36,7 @@ def plan(a, cfg):
             e["originals"] = [dict(quote=o["quote"], at=[round(x, 2) for x in o["at"]], after_sentence=o["after_sentence"]) for o in f["_orig"]]
         else:
             e["originals"] = []
+        e["moods"] = f["_moods"]; e["pause_after"] = f["_pauses"]
         out["films"].append(e)
     dest = ROOT / "episodes" / f"{ep['slug']}.yaml"; i = 2
     while dest.exists() and not a.force: dest = ROOT / "episodes" / f"{ep['slug']}_{i}.yaml"; i += 1
@@ -44,6 +48,8 @@ def plan(a, cfg):
 def main():
     ap = argparse.ArgumentParser(prog="reelrank", description="Turn a ranking script into finished 16:9 and 9:16 videos.")
     sub = ap.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("review", help="script check: DeepSeek suggestions, written next to the script (never edits it)")
+    r.add_argument("script")
     p = sub.add_parser("plan", help="free-form script (.txt) -> editable episode plan (.yaml)")
     p.add_argument("script"); p.add_argument("--force", action="store_true", help="overwrite an existing plan with the same name")
     b = sub.add_parser("build", help="make the videos")
@@ -51,12 +57,17 @@ def main():
     b.add_argument("--preview", action="store_true", help="render a few still frames instead of the full video (fast check)")
     c = sub.add_parser("check", help="look up the films and trailers without rendering")
     c.add_argument("episode")
-    for x in (p, b, c): x.add_argument("--config", default=None)
+    for x in (r, p, b, c): x.add_argument("--config", default=None)
     a = ap.parse_args()
     cfg = load_config(a.config)
 
     if a.cmd == "plan":
         return plan(a, cfg)
+    if a.cmd == "review":
+        from .review import review
+        if not cfg.get("deepseek_key"): sys.exit("The script check needs deepseek_key in config.yaml")
+        dest, score = review(cfg, a.script)
+        print(f"Script check written to: {dest}  (score {score}/100)"); return
     if a.episode.lower().endswith((".txt", ".md")):
         sys.exit("That's a script, not an episode plan. Run plan on it first:  python -m reelrank plan " + a.episode)
     ep = load_episode(a.episode)

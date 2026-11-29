@@ -25,6 +25,7 @@
 3. 双击 **`install.bat`**：会自动安装 ffmpeg 和所有依赖。第一次装 ffmpeg 后需要再双击一次。最后它会用记事本打开 `config.yaml`，把 key 填进去保存即可。
 4. 写文案：复制 `episodes\war_too_real.yaml` 改成你的内容（用记事本或 VS Code 编辑，保存为 UTF-8）。
 5. 把文案文件**拖到对应的图标上**：
+   - `review.bat`：拖 .txt 文案，生成文案体检报告（修改建议）
    - `plan.bat`：拖**自由格式的 .txt 文案**（放在 `scripts` 文件夹），DeepSeek 会自动拆分、挑原声台词，生成一份剪辑计划 `episodes\xxx.yaml`，你打开检查、修改
    - `check.bat`：检查电影和预告片有没有找对
    - `preview.bat`：几分钟出几张静帧，检查排版
@@ -88,6 +89,10 @@ python -m pip install -r requirements.txt
 ---
 
 ## 二、做一期视频（推荐流程：自由文案 → 剪辑计划 → 成片）
+
+### 第 0 步（可选）：文案体检
+
+把 `.txt` 文案拖到 `review.bat`（或运行 `python -m reelrank review scripts\xxx.txt`），几十秒后会在文案旁边生成 `xxx.review.md`，内容包括：综合评分、每段的词数和预计时长、过长的句子，以及按爆款写法给出的逐句修改建议（原句 → 建议改法 → 原因）。**程序不会改你的原文**，采纳哪条由你决定。
 
 ### 方式 A：随手写文案，让 DeepSeek 拆（推荐）
 
@@ -179,6 +184,9 @@ python -m reelrank build episodes/horror_cant_sleep.yaml
 | `exclude` | 跳过某几段（比如有字幕或不好的镜头） | `exclude: [[45, 52], [80, 84]]` |
 | `hero_at` | 指定这部电影开场"高光镜头"（片名出现时的画面）用预告片第几秒 | `hero_at: 63.5` |
 | `tagline` | 片名下面的一句金色卖点（plan 会自动生成） | `tagline: "Six Men. One Endless Night."` |
+| `movie_file` | 用你电脑上的电影正片做画面素材（镜头更多、更不重样）；原声台词仍从预告片里取 | `movie_file: D:/Movies/BlackHawkDown.mkv` |
+| `moods` | 每句话的节奏：`action` 快切 / `info` 中速 / `tension` 慢 / `emotion` 最慢（默认由 DeepSeek 自动判断） | `moods: [info, info, action, action, emotion]` |
+| `pause_after` | 在第几句后停顿 0.8 秒，让电影原声单独响（默认自动选） | `pause_after: [4]` |
 | `fact` | 片名卡右侧的信息（默认根据奥斯卡信息自动生成） | `fact: ["TRUE STORY", "BENGHAZI, 2012"]` |
 | `director` / `imdb` / `year` | 手动覆盖自动查到的信息 | `imdb: 8.6` |
 | `originals` | 原声台词。`[]` = 这部不要原声；只写 `quote` 会自动在预告片里找 | `originals: [{quote: "Earn this.", after_sentence: 4}]` |
@@ -200,6 +208,10 @@ python -m reelrank build episodes/xxx.yaml --config config_horror.yaml
 背景音乐：把免版权音乐（例如 YouTube 音频库里的）路径填到 `music:`，程序会在有人声时自动压低音乐音量。
 
 **背景音乐：** 在 `config.yaml` 里填 `music_dir: D:/BGM`（你的音乐文件夹）。每期由 DeepSeek 根据主题从文件名里挑一首，没填 DeepSeek key 时按关键词挑，例如"史诗/震撼/预告/燃"。程序会自动检测节拍，让剪辑点卡在节拍上，并把音乐最高潮的段落对准第 1 名出场。想指定某首，就在文案的 yaml 最上面写 `music: 破晓微光`（写文件名的一部分就行）。
+
+**节奏：** 每句话的剪辑速度跟着内容走：讲爆炸、数字、冲突时快切（约 0.5 秒一刀），讲背景信息时中速，讲紧张对峙时放慢，讲牺牲和情感时最慢；越靠近第 1 名整体越快。每部电影还会自动选一处"戏剧性停顿"，解说停 0.8 秒，让枪炮声单独炸出来。
+
+**艺术大标题：** 每部电影中段，程序会找一个最亮、最激烈的镜头（通常是爆炸），在那一帧闪白、溅火星，同时浮出手写体的英文大片名。
 
 **混音方式：** 解说、电影原声、背景音乐三层始终同时存在，只是音量随时间变化：有解说时，电影原声压到约 -11 dB、音乐也压低；句子之间和没有解说的地方，电影原声和音乐都恢复到全音量；播放原声台词时，音乐再压低一些。想调这几个比例，改 `reelrank/pipeline.py` 开头的 `STEM_UNDER_VO`、`MUSIC_UNDER_VO` 等数值即可。
 
@@ -237,6 +249,9 @@ semantic_shots: true  # 混剪画面跟着解说内容走（第一次运行会�
 
 ```
 reelrank/
+  review.py     文案体检
+  beats.py      每句话的节奏标注与戏剧性停顿
+  music.py      背景音乐挑选、节拍和高潮检测
   planner.py    DeepSeek 拆分自由文案
   dialogue.py   预告片台词识别、原声挑选与剪切
   semantic.py   画面与解说内容匹配（CLIP）

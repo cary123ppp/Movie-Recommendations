@@ -4,12 +4,13 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import numpy as np
 from .core import FPS, run
-from . import movies, trailer, voice, render, dialogue, semantic, music
+from . import movies, trailer, voice, render, dialogue, semantic, music, beats
 
 VO_IN = 0.25        # narration starts right on the hero shot
 HERO = 2.0          # hold on the film's hero shot while the title package plays
 HOOK_CUT = 0.45     # hook montage cut length
-CUT_FIRST, CUT_LAST = 1.05, 0.62   # montage cut length: first film -> #1 (the countdown speeds up)
+SPEED_FIRST, SPEED_LAST = 1.15, 0.8   # cut-length multiplier: first film -> #1 (the countdown speeds up)
+ART_LEN = render.ART_LEN
 LIST = 3.4          # ranking card at the very end
 PAD = 0.15          # breathing room around an original-audio moment
 
@@ -45,35 +46,55 @@ def sentences(text):
 
 
 # ---------------------------------------------------------------- films, trailers, dialogue
+def _source(path, f, key, skip):
+    info = trailer.probe(path)
+    crop = f.get("crop") or trailer.detect_crop(path, info["dur"])
+    return dict(key=key, path=str(path), crop=crop, dur=info["dur"], shots=trailer.analyze(path, crop), use_range=f.get("use_range"),
+                exclude=[tuple(x) for x in f.get("exclude", [])], hero_at=f.get("hero_at", f.get("card_at")), skip=skip,
+                lines=None, audio=dialogue.has_audio(path))
+
+
 def prepare_films(ep, cfg):
+    """Picture source per film (local movie file if given, else the trailer) + a dialogue source (trailer when available)."""
     metas, sources = {}, {}
     for f in ep["films"]:
         print(f"> #{f['rank']} {f['title']}")
-        m = movies.fetch_movie(cfg, f, cfg["cache_dir"])
+        m = movies.fetch_movie(cfg, f, cfg["cache_dir"]); metas[f["key"]] = m
+        tpath = None
         if f.get("trailer_file"):
-            path = Path(f["trailer_file"]).expanduser()
+            tpath = Path(f["trailer_file"]).expanduser()
+        elif m.get("trailer_url"):
+            tpath = Path(cfg["cache_dir"]) / "trailers" / f"{m.get('tmdb_id', f['key'])}.mp4"
+            if tpath.exists() and not dialogue.has_audio(tpath): tpath.unlink()     # older silent download
+            if not tpath.exists(): print("  downloading trailer...")
+            try: tpath = trailer.download(m["trailer_url"], tpath)
+            except BaseException as e:
+                if not f.get("movie_file"): raise
+                print("  ! trailer download failed, using the movie file only:", e); tpath = None
+        if f.get("movie_file"):
+            mpath = Path(f["movie_file"]).expanduser()
+            if not mpath.exists(): raise SystemExit(f"movie_file not found: {mpath}")
+            print("  analysing movie file (first time takes a few minutes)...")
+            src = _source(mpath, f, f["key"], (0.04, 0.09))
+            src["dlg"] = _source(tpath, {}, f["key"], (0.07, 0.13)) if tpath else src
+        elif tpath:
+            src = _source(tpath, f, f["key"], (0.07, 0.13)); src["dlg"] = src
         else:
-            if not m.get("trailer_url"): raise SystemExit(f"No trailer found for {f['title']}. Add  trailer_url: <youtube link>  to the episode file.")
-            path = Path(cfg["cache_dir"]) / "trailers" / f"{m.get('tmdb_id', f['key'])}.mp4"
-            if path.exists() and not dialogue.has_audio(path): path.unlink()     # older silent download: trailer sound is used now
-            if not path.exists(): print("  downloading trailer...")
-            path = trailer.download(m["trailer_url"], path)
-        info = trailer.probe(path)
-        crop = f.get("crop") or trailer.detect_crop(path, info["dur"])
-        shots = trailer.analyze(path, crop)
-        metas[f["key"]] = m
-        sources[f["key"]] = dict(key=f["key"], path=str(path), crop=crop, dur=info["dur"], shots=shots, use_range=f.get("use_range"),
-                                 exclude=[tuple(x) for x in f.get("exclude", [])], hero_at=f.get("hero_at", f.get("card_at")),
-                                 lines=None, audio=dialogue.has_audio(path))
+            raise SystemExit(f"No trailer found for {f['title']}. Add  trailer_url: <youtube link>  or  movie_file: <path>  to the episode file.")
+        sources[f["key"]] = src
     return metas, sources
 
 
 def _lines(src, cfg):
+    src = src["dlg"]
     if src["lines"] is None:
         cache = Path(cfg["cache_dir"]) / "dialogue" / (Path(src["path"]).stem + ".json"); cache.parent.mkdir(parents=True, exist_ok=True)
         src["all_lines"] = dialogue.transcribe(src["path"], cache)
         src["lines"] = dialogue.usable(src["all_lines"], src["dur"])
     return src["lines"]
+
+
+def _all_lines(src): return src["dlg"].get("all_lines") or []
 
 
 def resolve_originals(ep, cfg, sources):
@@ -91,7 +112,7 @@ def resolve_originals(ep, cfg, sources):
             for o in spec:
                 o = dict(o)
                 if not o.get("at"):
-                    _lines(src, cfg); hit = dialogue.find_quote(src.get("all_lines") or [], o.get("quote", ""))
+                    _lines(src, cfg); hit = dialogue.find_quote(_all_lines(src), o.get("quote", ""))
                     if not hit: print(f"  ! couldn't find \"{o.get('quote')}\" in the {f['title']} trailer, skipping"); continue
                     o["at"] = [hit["t0"], hit["t1"]]; o["quote"] = o.get("quote") or hit["text"]
                 o["after_sentence"] = max(2, min(len(sents), int(o.get("after_sentence", len(sents)))))
@@ -114,7 +135,7 @@ def resolve_originals(ep, cfg, sources):
         if not at:
             hit = None
             for k in [key] + [f["key"] for f in ep["films"] if f["key"] != key]:
-                _lines(sources[k], cfg); hit = dialogue.find_quote(sources[k].get("all_lines") or [], cold["quote"])
+                _lines(sources[k], cfg); hit = dialogue.find_quote(_all_lines(sources[k]), cold["quote"])
                 if hit: key = k; break
             at = [hit["t0"], hit["t1"]] if hit else None
         if at: ep["_cold"] = dict(film=key, quote=cold["quote"], at=at)
@@ -125,7 +146,8 @@ def voice_items(ep):
     """Split each film's narration at its original-audio moments -> list of (key, text)."""
     items = [("hook", ep["hook"]["vo"])]
     for f in ep["films"]:
-        sents = sentences(f["vo"]); cuts = sorted({o["after_sentence"] for o in f["_orig"] if o["after_sentence"] < len(sents)})
+        sents = sentences(f["vo"])
+        cuts = sorted({o["after_sentence"] for o in f["_orig"] if o["after_sentence"] < len(sents)} | set(f.get("_pauses", [])))
         bounds = [0] + cuts + [len(sents)]; f["_parts"] = []
         for i in range(len(bounds) - 1):
             k = f"{f['key']}_p{i}"; items.append((k, " ".join(sents[bounds[i]:bounds[i + 1]]))); f["_parts"].append((k, bounds[i + 1]))
@@ -149,6 +171,7 @@ def build_timeline(ep, vo):
         for o in f["_orig"]: origs.setdefault(o["after_sentence"], []).append(o)
         for k, end_sent in f["_parts"]:
             blocks.append(dict(type="vo", key=k, at=round(x, 3), dur=vo[k]["dur"])); x += vo[k]["dur"]
+            if end_sent in f.get("_pauses", []) and end_sent not in origs: x += beats.PAUSE
             for o in origs.get(end_sent, []):
                 x = max(x + 0.1, HERO + 0.4); d = (o["at"][1] - o["at"][0]) + 2 * PAD
                 blocks.append(dict(type="orig", film=f["key"], at=round(x, 3), dur=round(d, 3), t0=o["at"][0] - PAD, quote=o["quote"])); x += d + 0.12
@@ -166,7 +189,8 @@ class ShotChooser:
     def __init__(self, src, cfg, avoid=()):
         self.src = src
         ex = list(src.get("exclude", ())) + list(avoid)
-        self.good, self.lo, self.hi = trailer.good_shots(src["shots"], src["dur"], use_range=src.get("use_range"), exclude=ex)
+        sk = src.get("skip", (0.07, 0.13))
+        self.good, self.lo, self.hi = trailer.good_shots(src["shots"], src["dur"], sk[0], sk[1], use_range=src.get("use_range"), exclude=ex)
         self.used = np.zeros(len(self.good)); self.last = -1; self.emb = None
         if cfg.get("semantic_shots", True) and semantic.available():
             try:
@@ -224,19 +248,32 @@ def _spoken(sec, vo):
     return spans
 
 
+def _split_mood(a, b, mood_at, speed, beat_times, sec_start):
+    """Cut points between a and b; each clip's length follows the mood of the sentence being spoken."""
+    bounds = [a]; x = a
+    while b - x > 0.05:
+        L = beats.CUT[mood_at(x + 0.2)] * speed
+        x = min(b, x + L)
+        if b - x < 0.35: x = b
+        bounds.append(x)
+    local = [t - sec_start for t in beat_times if sec_start + a < t < sec_start + b]
+    return music.snap(bounds, local, a, b)
+
+
 def _split(a, b, L, beats, sec_start):
     n = max(1, round((b - a) / L)); bounds = [a + (b - a) * i / n for i in range(n + 1)]
     local = [x - sec_start for x in beats if sec_start + a < x < sec_start + b]
     return music.snap(bounds, local, a, b)
 
 
-def build_jobs(ep, tl, vo, sources, cfg, beats):
+def build_jobs(ep, tl, vo, sources, cfg, beat_times):
     jobs = []; films = {f["key"]: f for f in ep["films"]}; keys = [f["key"] for f in ep["films"]]; top = keys[-1]
     choosers = {}
     def chooser(k):
         if k not in choosers:
-            f = films[k]; avoid = [(o["at"][0] - 0.5, o["at"][1] + 0.5) for o in f["_orig"]]
-            if ep.get("_cold") and ep["_cold"]["film"] == k: avoid.append((ep["_cold"]["at"][0] - 0.5, ep["_cold"]["at"][1] + 0.5))
+            f = films[k]; same = sources[k]["dlg"] is sources[k]
+            avoid = [(o["at"][0] - 0.5, o["at"][1] + 0.5) for o in f["_orig"]] if same else []
+            if same and ep.get("_cold") and ep["_cold"]["film"] == k: avoid.append((ep["_cold"]["at"][0] - 0.5, ep["_cold"]["at"][1] + 0.5))
             choosers[k] = ShotChooser(sources[k], cfg, avoid)
         return choosers[k]
     def frames(sec, a, b): return round((sec["start"] + b) * FPS) - round((sec["start"] + a) * FPS)
@@ -246,38 +283,52 @@ def build_jobs(ep, tl, vo, sources, cfg, beats):
     for sec in tl["sections"]:
         S = sec["start"]
         if sec["kind"] == "cold":
-            b = sec["blocks"][0]; add(sec, "mont", sources[b["film"]], b["t0"], 0, sec["dur"], audio=False); continue
+            b = sec["blocks"][0]; add(sec, "mont", sources[b["film"]]["dlg"], b["t0"], 0, sec["dur"], audio=False); continue
         if sec["kind"] == "hook":
-            bounds = _split(0, sec["dur"], HOOK_CUT, beats, S); n = len(bounds) - 1
+            bounds = _split(0, sec["dur"], HOOK_CUT, beat_times, S); n = len(bounds) - 1
             per = {k: chooser(k).best(n, HOOK_CUT + 0.1) for k in keys}
             order = [keys[::-1][i % len(keys)] for i in range(n)]          # #1 first, then round-robin
             for i in range(n):
                 k = order[i]; lst = per[k]; add(sec, "full", sources[k], lst[(i // len(keys)) % len(lst)], bounds[i], bounds[i + 1])
             continue
         if sec["kind"] == "outro":
-            la = sec["list_at"]; bounds = _split(0, la, 0.6, beats, S); n = len(bounds) - 1
+            la = sec["list_at"]; bounds = _split(0, la, 0.6, beat_times, S); n = len(bounds) - 1
             picks = chooser(top).plan([0.7] * n, [films[top]["title"]] * n)
             for i in range(n): add(sec, "full", sources[top], picks[i], bounds[i], bounds[i + 1])
             add(sec, "card", sources[top], chooser(top).hero()[0], la, sec["dur"], audio=False)
             continue
-        k = sec["key"]; src = sources[k]; ch = chooser(k)
-        prog = keys.index(k) / max(1, len(keys) - 1); L = CUT_FIRST + (CUT_LAST - CUT_FIRST) * prog
+        k = sec["key"]; src = sources[k]; ch = chooser(k); f = films[k]
+        prog = keys.index(k) / max(1, len(keys) - 1); speed = SPEED_FIRST + (SPEED_LAST - SPEED_FIRST) * prog
+        spans = _spoken(sec, vo); moods = f.get("_moods") or []
+        if len(moods) != len(spans): moods = beats.heuristic([sp[2] for sp in spans])[0]
+        def cur_span(tm):
+            idx = [i for i, sp in enumerate(spans) if sp[0] <= tm + 0.3]
+            return idx[-1] if idx else 0
+        def mood_at(tm):
+            if not spans: return "info"
+            i = cur_span(tm)
+            return "action" if tm > spans[i][1] + 0.2 else moods[i]      # in a pause: let the action breathe fast
+        def said(tm): return spans[cur_span(tm)][2] if spans else f["title"]
         ht, _ = ch.hero(); add(sec, "mont", src, ht, 0, HERO)
         cuts, x = [], HERO
         for b in [b for b in sec["blocks"] if b["type"] == "orig"] + [None]:
             end = b["at"] if b else sec["dur"]
             if end - x > 0.05:
-                bd = _split(x, end, L, beats, S); cuts += [("m", bd[i], bd[i + 1], None) for i in range(len(bd) - 1)]
+                bd = _split_mood(x, end, mood_at, speed, beat_times, S); cuts += [("m", bd[i], bd[i + 1], None) for i in range(len(bd) - 1)]
             if b: cuts.append(("o", b["at"], b["at"] + b["dur"], b)); x = b["at"] + b["dur"]
-        spans = _spoken(sec, vo)
-        def said(tm):
-            cur = [s for s in spans if s[0] <= tm + 0.3]
-            return (cur[-1] if cur else spans[0])[2] if spans else films[k]["title"]
         ms = [c for c in cuts if c[0] == "m"]
         starts = iter(ch.plan([c[2] - c[1] + 0.1 for c in ms], [said((c[1] + c[2]) / 2) for c in ms]))
+        art = None
         for kind, a, b, blk in cuts:
-            if kind == "m": add(sec, "mont", src, next(starts), a, b)
-            else: add(sec, "mont", src, blk["t0"], a, b, audio=False)
+            if kind == "m":
+                t = next(starts); add(sec, "mont", src, t, a, b)
+                if render.PKG + 0.6 <= a <= sec["dur"] - ART_LEN - 0.3:
+                    sh = next((s_ for s_ in src["shots"] if s_["t0"] <= t + 0.2 < s_["t1"]), None)
+                    if sh:
+                        score = sh["luma"] / 40 + sh["motion"] / 8 + (1 if mood_at(a) == "action" else 0)
+                        if art is None or score > art[0]: art = (score, a)
+            else: add(sec, "mont", src["dlg"], blk["t0"], a, b, audio=False)
+        if art: sec["art_at"] = round(art[1], 3)
     total = sum(j["n"] for j in jobs)
     if total != tl["frames"]: jobs[-1]["n"] += tl["frames"] - total
     return jobs
@@ -391,7 +442,7 @@ def mix_audio(tl, work, sources, stem, vo, track=None, offset=0.0):
             if b["type"] == "vo": add(w / f"vo_{b['key']}.wav", s["start"] + b["at"], 1.0, voices, VO_FX)
             else:
                 clip = w / f"orig_{s['key']}_{i}.wav"
-                dialogue.cut_clip(sources[b["film"]]["path"], b["t0"] + PAD, b["t0"] + b["dur"] - PAD, clip, PAD)
+                dialogue.cut_clip(sources[b["film"]]["dlg"]["path"], b["t0"] + PAD, b["t0"] + b["dur"] - PAD, clip, PAD)
                 add(clip, s["start"] + b["at"], 1.1, voices)
     fl.append("".join(f"[{l}]" for l in voices) + f"amix=inputs={len(voices)}:normalize=0,apad=whole_dur={tot}[vo]")
     si = inp("-i", str(stem))
@@ -440,10 +491,13 @@ def build(ep, cfg, formats=("h", "v"), preview=False):
     outdir = Path(cfg["output_dir"]); outdir.mkdir(parents=True, exist_ok=True)
     metas, sources = prepare_films(ep, cfg)
     resolve_originals(ep, cfg, sources)
+    beats.annotate(cfg, ep, sentences, cfg["cache_dir"])
+    for f in ep["films"]:
+        if f["_pauses"]: print(f"  #{f['rank']} dramatic pause after sentence {', '.join(map(str, f['_pauses']))}")
     print("> voice-over"); vo = voice.synth_all(voice_items(ep), cfg, work)
     tl = build_timeline(ep, vo)
-    track, offset, beats = choose_music(ep, cfg, tl)
-    jobs = build_jobs(ep, tl, vo, sources, cfg, beats)
+    track, offset, beat_times = choose_music(ep, cfg, tl)
+    jobs = build_jobs(ep, tl, vo, sources, cfg, beat_times)
     (work / "timeline.json").write_text(json.dumps(tl, indent=1), encoding="utf-8")
     print(f"> timeline: {tl['total']:.1f}s, {len(jobs)} shots")
     results = []
@@ -452,7 +506,7 @@ def build(ep, cfg, formats=("h", "v"), preview=False):
         if preview:
             films = [s for s in tl["sections"] if s["kind"] == "film"]
             times = [s["start"] + 2.2 for s in tl["sections"] if s["kind"] == "hook"] + [s["start"] + 1.2 for s in films[:2]] + \
-                    [s["start"] + 4.5 for s in films[:2]] + \
+                    [s["start"] + 4.5 for s in films[:2]] + [s["start"] + s["art_at"] + 0.45 for s in films if s.get("art_at")][:2] + \
                     [s["start"] + b["at"] + b["dur"] / 2 for s in tl["sections"] for b in s["blocks"] if b["type"] == "orig"][:2] + \
                     [tl["sections"][-1]["start"] + 1.5, tl["total"] - 1.0]
             results += render.render(fmt, tl, ep, metas, vo, cfg["brand"], base, outdir / f"{slug}_preview_{fmt}", only=times); continue

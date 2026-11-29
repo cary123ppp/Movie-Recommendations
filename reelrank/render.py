@@ -6,9 +6,11 @@ from . import ornament as orn
 from .core import FONTS, FPS
 
 CINZEL, LIME, MONT = str(FONTS / "Cinzel.ttf"), str(FONTS / "Limelight.ttf"), str(FONTS / "Montserrat.ttf")
+BRUSH = str(FONTS / "KaushanScript.ttf")
 GOLD = (236, 186, 98)
 ROMAN = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII", "XIII", "XIV", "XV"]
 PKG = 3.6           # seconds the title package stays up at the start of each film
+ART_LEN = 1.8       # seconds the big brush title stays up (timed to an explosion mid-film)
 
 LAY = {
     "h": dict(W=1920, H=1080, band=(0, 1080), cap_y=968, cap_size=56, cap_max=1500),
@@ -248,6 +250,33 @@ def ladder(cv, cur, x, y, size, alpha=1.0):
         txt(cv, ROMAN[r - 1], CINZEL, size, "gold" if r == cur else "dim", x0 + i * gap, y, w=700, alpha=alpha * (1.0 if r == cur else 0.5), shadow=0.6)
 
 
+# ---------- big brush title ----------
+@functools.lru_cache(maxsize=32)
+def art_img(title, size):
+    """Cream brush lettering with a distressed edge."""
+    m = text_mask(title, BRUSH, size, None, 2)
+    rng = np.random.default_rng(len(title) * 31 + size)
+    a = np.asarray(m, np.float32) / 255
+    speck = rng.random(a.shape) > 0.035                       # tiny dry-brush holes
+    streak = np.repeat(rng.random((a.shape[0], 1)) > 0.08, a.shape[1], 1)
+    a = a * speck * (0.86 + 0.14 * streak)
+    rgb = np.empty(a.shape + (3,), np.float32); rgb[...] = (247, 238, 222)
+    return Image.fromarray(np.dstack([rgb, a * 255]).astype(np.uint8), "RGBA")
+
+def art_title(cv, f, m, u, cx, cy, maxw, size0):
+    if not (0 <= u < ART_LEN): return
+    title = f["title"]; size = fit(title, BRUSH, size0, None, 2, maxw)
+    im = art_img(title, size)
+    sc = (1.22 - 0.22 * ease(u / 0.28)) * (1 + 0.04 * u / ART_LEN)
+    a = min(1, u / 0.06) * (1 - ramp(u, ART_LEN - 0.3, ART_LEN))
+    im2 = im.resize((int(im.width * sc), int(im.height * sc)), Image.BICUBIC)
+    if a < 1: im2.putalpha(im2.getchannel("A").point(lambda v: int(v * a)))
+    place(cv, im2, cx, cy, "mm", 0.8 * a, glow=0.75 * a)
+    sub = "  ·  ".join(x for x in [str(m.get("year") or ""), (m.get("director") or "").upper()] if x)
+    if sub: reveal(cv, sub, MONT, 26 if S["fmt"] == "h" else 24, "white", cx, cy + im2.height / 2 + 26, u, 0.2, 0.35, w=600, track=8, shadow=0.8)
+    flash(cv, 0.75 * (1 - ramp(u, 0, 0.1)))
+
+
 # ---------- captions ----------
 def _chunks(words):
     out, cur = [], []
@@ -335,10 +364,13 @@ def frame(base, t):
     lt = t - s["start"]; kind = s["kind"]
     if kind == "film":
         f = S["films"][s["key"]]; m = S["metas"][s["key"]]
+        u = lt - s.get("art_at", -99); burst = (0 <= u < ART_LEN) * (1 - ramp(u, ART_LEN - 0.4, ART_LEN))
         if hfmt:
+            if burst > 0: base = np.clip(base.astype(np.float32) * (1 - 0.18 * burst) + embers(t) * 0.8 * burst, 0, 255).astype(np.uint8)
             cv = Image.fromarray(base).convert("RGBA")
             cv.alpha_composite(S["tscrim"], (0, 0)); cv.alpha_composite(S["bscrim"], (0, H - S["bscrim"].height))
             package_h(cv, f, m, lt)
+            art_title(cv, f, m, u, W / 2, H * 0.44, 1500, 190)
             a = ease(ramp(lt, PKG - 0.2, PKG + 0.3))
             if a > 0:
                 txt(cv, f"Nº {f['rank']}", CINZEL, 32, "gold", 110, 70, w=800, anchor="lm", alpha=a, shadow=0.6)
@@ -348,8 +380,10 @@ def frame(base, t):
         else:
             a = S["vbg"] + S["rng"].normal(0, 3.5, (H, W))[..., None]
             y0, y1 = S["lay"]["band"]; a[y0:y1] = base[y0:y1]
+            if burst > 0: a = a + embers(t) * 0.7 * burst
             cv = Image.fromarray(np.clip(a, 0, 255).astype(np.uint8)).convert("RGBA")
             header_v(cv, f, m, lt)
+            art_title(cv, f, m, u, W / 2, (y0 + y1) / 2 - 10, 980, 150)
         draw_caption(cv, t)
         flash(cv, 0.9 * (1 - ramp(lt, 0, 0.13)))
         return cv.convert("RGB")
