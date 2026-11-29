@@ -122,23 +122,40 @@ SENT_END = "。！？.!?…"
 SOFT_END = "，、；：,;:—"
 
 
+def silences(x, sr, min_len=0.15):
+    """True silences in a take: [(start, end)] in seconds (noise-floor aware, so breathy voices work too)."""
+    h = int(sr * 0.01); n = len(x) // h
+    if n < 3: return []
+    db = 20 * np.log10(np.sqrt((x[:n * h].reshape(n, h) ** 2).mean(1)) + 1e-9)
+    thr = max(db.max() - 38, np.percentile(db, 5) + 6)
+    out, s0 = [], None
+    for i, q in enumerate(db < thr):
+        if q and s0 is None: s0 = i
+        if not q and s0 is not None:
+            if (i - s0) * 0.01 >= min_len: out.append((s0 * 0.01, i * 0.01))
+            s0 = None
+    return out
+
+
 def tighten(wav, words, max_pause=None, max_comma=None, tempo=1.0):
-    """Shorten the long silences between words (sentence ends -> max_pause, commas -> max_comma), then speed up
-    without changing pitch. Word times are moved to match. Returns (words, dur)."""
+    """Shorten long silences (after a sentence -> max_pause, elsewhere -> max_comma), then speed up without changing
+    pitch. Only the middle of a real silence is ever removed, so no sound is cut. Word times follow. Returns (words, dur)."""
     import soundfile as sf
     x, sr = sf.read(str(wav), dtype="float32")
     if x.ndim > 1: x = x.mean(1)
-    if (max_pause or max_comma) and len(words) > 1:
-        keep, shift, out = [], 0.0, []
-        cut_at = []                                             # (start, end) of silence to remove, in seconds
-        for a, b in zip(words[:-1], words[1:]):
-            gap = b[1] - a[2]; t = a[0].strip()
-            lim = max_pause if t[-1:] in SENT_END else max_comma if t[-1:] in SOFT_END else None
-            if lim is not None and gap > lim + 0.02: cut_at.append((a[2] + lim / 2, b[1] - lim / 2))
+    cut_at = []
+    if max_pause or max_comma:
+        mp, mc = max_pause or max_comma, max_comma or max_pause
+        ends = [(w[2], w[0].strip()[-1:]) for w in words]
+        for a, b in silences(x, sr):
+            prev = [c for t, c in ends if t <= a + 0.35]
+            lim = mp if (prev and prev[-1] in SENT_END) else mc
+            if b - a > lim + 0.04: cut_at.append((a + lim / 2, b - lim / 2))
+    if cut_at:
         segs, pos = [], 0.0
         for c0, c1 in cut_at: segs.append((pos, c0)); pos = c1
         segs.append((pos, len(x) / sr))
-        fade = int(sr * 0.008); parts = []
+        fade = int(sr * 0.006); parts = []
         for s0, s1 in segs:
             seg = x[int(s0 * sr):int(s1 * sr)].copy()
             if len(seg) > 2 * fade: seg[:fade] *= np.linspace(0, 1, fade); seg[-fade:] *= np.linspace(1, 0, fade)
@@ -175,14 +192,28 @@ def synth_all(items, cfg, work):
         if not text.strip():
             import soundfile as sf; sf.write(wav, np.zeros(int(SR * 0.5), np.float32), SR); meta[key] = dict(text=text, sig=sig, dur=0.5, words=[]); continue
         print(f"  voice: {key}")
-        if vcfg.get("engine") == "elevenlabs":
-            if not vcfg.get("elevenlabs_key"): raise SystemExit("voice.engine is elevenlabs but voice.elevenlabs_key is empty in config.yaml")
-            words, dur = elevenlabs(text, wav, vcfg)
-        else:
-            words, dur = kokoro(text, wav, vcfg, models); words = refine_with_whisper(wav, words)
-        if vcfg.get("max_pause") or vcfg.get("max_comma") or vcfg.get("tempo"):
-            words, dur = tighten(wav, words, vcfg.get("max_pause"), vcfg.get("max_comma"), float(vcfg.get("tempo") or 1.0))
-        meta[key] = dict(text=text, sig=sig, dur=round(dur, 3), words=words)
+        from . import voiceqa
+        tries = 1 + (int(vcfg.get("qa_retries", 2)) if vcfg.get("qa", True) else 0); best = None
+        for attempt in range(tries):
+            take = work / f"vo_{key}.try{attempt}.wav"
+            if vcfg.get("engine") == "elevenlabs":
+                if not vcfg.get("elevenlabs_key"): raise SystemExit("voice.engine is elevenlabs but voice.elevenlabs_key is empty in config.yaml")
+                words, dur = elevenlabs(text, take, vcfg)
+            else:
+                words, dur = kokoro(text, take, vcfg, models); words = refine_with_whisper(take, words)
+            if vcfg.get("max_pause") or vcfg.get("max_comma") or vcfg.get("tempo"):
+                words, dur = tighten(take, words, vcfg.get("max_pause"), vcfg.get("max_comma"), float(vcfg.get("tempo") or 1.0))
+            qa = voiceqa.check(take, text, words, cfg) if vcfg.get("qa", True) else None
+            score = qa["error"] if qa else 0.0
+            if best is None or score < best[0]: best = (score, take, words, dur, qa)
+            if not qa or qa["ok"]: break
+            print(f"    heard differently ({score:.0%} off) -> taking it again")
+        score, take, words, dur, qa = best
+        os.replace(take, wav)
+        for extra in list(work.glob(f"vo_{key}.try*.wav")) + list(work.glob(f"vo_{key}.try*.mp3")): extra.unlink()
+        meta[key] = dict(text=text, sig=sig, dur=round(dur, 3), words=words, qa=qa)
         meta_f.write_text(json.dumps(meta, indent=1), encoding="utf-8")
     meta_f.write_text(json.dumps(meta, indent=1), encoding="utf-8")
+    if vcfg.get("qa", True):
+        from . import voiceqa; voiceqa.report(meta, [k for k, _ in items], work)
     return meta

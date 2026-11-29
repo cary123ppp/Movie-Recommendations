@@ -296,3 +296,9 @@ voice:
   max_comma: 0.13    # 逗号后的停顿最多留多少秒
   tempo: 1.08        # 生成后再整体加速，音调不变（1.0 = 不加速，建议不超过 1.15）
 ```
+
+### 配音自动检查（不懂这门语言也能放心）
+
+每一段配音生成后，程序会用语音识别把它听写回文字，和文案逐字对比（有 ElevenLabs key 时用 ElevenLabs 的识别，否则用本地 Whisper）。对不上的地方超过阈值（中文 3%，英文、西班牙语 5%，数字的读法不算）就自动重新生成，最多重来 2 次，留最好的一版。最后在 `cache/work/<节目名>/voice_check.md` 写一份中文报告：每段「应该说什么 / 听到了什么 / 哪里对不上 / 哪里在句子中间停顿」。控制台最后会打印一行 `voice check: 18/18 takes match the script`。
+
+中文建议用 `elevenlabs_model: eleven_v3`：同一个声音用 multilingual v2 会把「猎人」读成「戏人」，v3 读得准。v3 句间停顿较长，配合 `max_pause` / `max_comma` / `tempo` 收紧。
