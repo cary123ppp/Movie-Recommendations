@@ -322,7 +322,8 @@ def build_jobs(ep, tl, vo, sources, cfg, beat_times):
         for kind, a, b, blk in cuts:
             if kind == "m":
                 t = next(starts); add(sec, "mont", src, t, a, b)
-                if render.PKG + 0.6 <= a <= sec["dur"] - ART_LEN - 0.3:
+                art_lo = render.CTA_AT + render.CTA_LEN + 0.2 if f.get("cta") else render.PKG + 0.6
+                if art_lo <= a <= sec["dur"] - ART_LEN - 0.3:
                     sh = next((s_ for s_ in src["shots"] if s_["t0"] <= t + 0.2 < s_["t1"]), None)
                     if sh:
                         score = sh["luma"] / 40 + sh["motion"] / 8 + (1 if mood_at(a) == "action" else 0)

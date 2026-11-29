@@ -1,0 +1,140 @@
+# ReelRank edit plan modelled on the reference video (大雄探片《10部高质量战争电影》), adapted to English, ~2.5 min.
+# Same 10 films and order, except #10: The Best in Hell (Wagner-funded) -> Warfare (2025), same 'raw real-time combat' slot.
+# originals: the three movie lines the reference also uses. If a line isn't in the trailer it is skipped (add movie_file or trailer_url).
+# pause_after: where the narration stops 0.8 s so the film sound hits alone. cta: mid-video 'like' prompt (the reference does it twice).
+# music: part of a file name in your music_dir. moods are left to DeepSeek (or rules) so they match the sentences exactly.
+
+slug: war_top10
+music: 预告片热血激燃
+hook:
+  overline: 10 War Movies Every Man
+  headline: MUST WATCH
+  left:
+  - TEN FILMS
+  - PURE ADRENALINE
+  right:
+  - NO FILTERS
+  - NO PLOT ARMOR
+  vo: These are the ten war movies every man needs to see. Every single one will send your adrenaline through the roof. And the last one? A true epic masterpiece.
+cold_open: false
+films:
+- rank: 10
+  title: Warfare
+  year: 2025
+  tagline: No Filter. No Heroes.
+  fact:
+  - TRUE STORY
+  - RAMADI, 2006
+  vo: Number ten. Warfare. A war movie with no filter. No plot armor. No heroes. Just one house in Ramadi and a countdown soaked in blood. It was rebuilt
+    minute by minute from the memories of the Navy SEALs who were there. This is combat, stripped bare.
+  originals: []
+  pause_after:
+  - 6
+- rank: 9
+  title: Black Hawk Down
+  year: 2001
+  tagline: One Hour Became All Night.
+  vo: Number nine. Black Hawk Down. Mogadishu, 1993. A raid planned to take one hour. Then a Black Hawk goes down. Then a second one. Over a hundred soldiers
+    go from hunters to hunted. No genius generals. Just men fighting to get home alive.
+  originals: []
+  pause_after:
+  - 5
+- rank: 8
+  title: The Outpost
+  year: 2020
+  tagline: 53 Soldiers. 400 Enemies.
+  fact:
+  - TRUE STORY
+  - KAMDESH, 2009
+  vo: Number eight. The Outpost. An American base built at the bottom of a valley, surrounded by mountains. Four hundred Taliban on the high ground. Fifty-three
+    soldiers in the kill zone. It's the real Battle of Kamdesh, and it never lets you breathe.
+  originals: []
+  pause_after:
+  - 5
+- rank: 7
+  title: Saving Private Ryan
+  year: 1998
+  tagline: Eight Men. One Soldier.
+  vo: Number seven. Saving Private Ryan. Eight men cross a storm of bullets to bring home one mother's last surviving son. Eight lives for one stranger.
+    Is it worth it? The film never answers. It just leaves you with Captain Miller's final words.
+  originals:
+  - quote: Earn this.
+    after_sentence: 7
+  pause_after: []
+  cta: true
+- rank: 6
+  title: 13 Hours
+  year: 2016
+  tagline: Six Men. One Endless Night.
+  fact:
+  - TRUE STORY
+  - BENGHAZI, 2012
+  vo: Number six. Thirteen Hours. Benghazi, 2012. Six security contractors against a city full of attackers. No backup. No air support. Their only mission
+    is to survive until sunrise. And it all really happened.
+  originals:
+  - quote: Welcome to Benghazi.
+    after_sentence: 3
+  pause_after:
+  - 6
+- rank: 5
+  title: The Balkan Line
+  year: 2019
+  tagline: One Airport. 300 Enemies.
+  fact:
+  - BASED ON
+  - KOSOVO, 1999
+  vo: Number five. The Balkan Line. One airport. Three hundred enemy fighters. A secret mission that almost started World War Three. A handful of ex special
+    forces soldiers have to hold the runway until the army arrives. It's raw, brutal, and you can almost smell the gunpowder.
+  originals: []
+  pause_after:
+  - 5
+- rank: 4
+  title: Enemy at the Gates
+  year: 2001
+  tagline: One Shot. One Kill.
+  fact:
+  - TRUE STORY
+  - STALINGRAD, 1942
+  vo: Number four. Enemy at the Gates. One shot decides everything. A Soviet shepherd against a German aristocrat, the greatest sniper duel ever filmed.
+    No armies. Just two men in the ruins of Stalingrad, waiting. The silence before the trigger is the loudest thing in the movie.
+  originals: []
+  pause_after:
+  - 6
+- rank: 3
+  title: All Quiet on the Western Front
+  year: 2022
+  tagline: No Glory. Only Mud.
+  vo: Number three. All Quiet on the Western Front. German schoolboys march to the front, dreaming of glory. What they find is mud, and endless death. The
+    enemy isn't the real killer. The war machine is. You won't feel thrilled. You'll feel crushed.
+  originals: []
+  pause_after:
+  - 6
+  cta: true
+- rank: 2
+  title: Dunkirk
+  year: 2017
+  tagline: Survival Is Victory.
+  vo: Number two. Dunkirk. The quietest war movie ever made. Barely any dialogue, because survival doesn't need words. One week on land. One day at sea.
+    One hour in the air. Every second is a race against death, against an enemy you almost never see.
+  originals: []
+  pause_after:
+  - 7
+- rank: 1
+  title: Seediq Bale
+  year: 2011
+  tagline: They Would Not Kneel.
+  fact:
+  - TRUE STORY
+  - TAIWAN, 1930
+  vo: 'And number one. Warriors of the Rainbow: Seediq Bale. An epic written in blood and spirit. Three hundred warriors against thousands of Japanese soldiers.
+    They lose every battle, but they will not kneel. This isn''t a war for power. It''s a rebellion of the soul.'
+  originals:
+  - quote: Seediq Bale!
+    after_sentence: 5
+  pause_after: []
+outro:
+  question:
+  - Which One
+  - HIT YOU HARDEST?
+  vo: Ten war movies. Real victories, with no flags and no cheering, because every one was paid for in blood. Which one hit you the hardest? Tell me in
+    the comments, and follow for more.

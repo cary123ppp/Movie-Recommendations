@@ -277,6 +277,25 @@ def art_title(cv, f, m, u, cx, cy, maxw, size0):
     flash(cv, 0.75 * (1 - ramp(u, 0, 0.1)))
 
 
+# ---------- mid-video "like" prompt (cta: true on a film in the episode file) ----------
+CTA_AT, CTA_LEN = PKG + 0.3, 1.6
+
+def cta(cv, f, lt):
+    u = lt - CTA_AT
+    if not f.get("cta") or not (0 <= u < CTA_LEN): return
+    a = min(1, u / 0.12) * (1 - ramp(u, CTA_LEN - 0.25, CTA_LEN)); sc = 1.25 - 0.25 * back(u / 0.3)
+    text = str(f.get("cta")) if isinstance(f.get("cta"), str) else "SMASH LIKE IF YOU'RE STILL HERE"
+    size = 46 if S["fmt"] == "h" else 44
+    m = text_mask(text, MONT, size, 800, 3); w, h = m.size
+    pill = Image.new("RGBA", (w + 70, h + 34), (0, 0, 0, 0))
+    ImageDraw.Draw(pill).rounded_rectangle([0, 0, pill.width - 1, pill.height - 1], radius=pill.height // 2, fill=(236, 186, 98, int(235 * a)))
+    ink = Image.new("RGBA", m.size, (20, 16, 10, 0)); ink.putalpha(m.point(lambda v: int(v * a)))
+    pill.alpha_composite(ink, (35, 17))
+    pill = pill.resize((int(pill.width * sc), int(pill.height * sc)), Image.BICUBIC)
+    y = S["H"] * 0.3 if S["fmt"] == "h" else (S["lay"]["band"][0] + S["lay"]["band"][1]) / 2
+    place(cv, pill, S["W"] / 2, y, "mm", 0.6 * a)
+
+
 # ---------- captions ----------
 def _chunks(words):
     out, cur = [], []
@@ -384,6 +403,7 @@ def frame(base, t):
             cv = Image.fromarray(np.clip(a, 0, 255).astype(np.uint8)).convert("RGBA")
             header_v(cv, f, m, lt)
             art_title(cv, f, m, u, W / 2, (y0 + y1) / 2 - 10, 980, 150)
+        cta(cv, f, lt)
         draw_caption(cv, t)
         flash(cv, 0.9 * (1 - ramp(lt, 0, 0.13)))
         return cv.convert("RGB")
