@@ -95,8 +95,10 @@ def check(path, text, words, cfg):
     x, sr = sf.read(str(path), dtype="float32"); x = x.mean(1) if x.ndim > 1 else x
     breaks = []
     for s0, s1 in silences(x, sr, 0.45):
+        near = [w for w in words if s0 - 0.6 <= w[2] <= s1 + 0.4]          # timings can be off by a few hundred ms
+        if any(w[0].strip()[-1:] in SENT_END + SOFT_END for w in near): continue
         prev = [w for w in words if w[2] <= s0 + 0.35]
-        if prev and prev[-1][0].strip()[-1:] not in SENT_END + SOFT_END and s0 > 0.1 and s1 < len(x) / sr - 0.1:
+        if prev and s0 > 0.1 and s1 < len(x) / sr - 0.1:
             nxt = [w for w in words if w[1] >= s1 - 0.35]
             breaks.append(f"{prev[-1][0]} | {nxt[0][0] if nxt else ''}  ({s1 - s0:.1f}s)")
     return dict(ok=err <= LIMIT.get(lang, 0.08), error=round(err, 3), heard=heard, lang=lang,

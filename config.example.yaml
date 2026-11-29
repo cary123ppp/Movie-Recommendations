@@ -28,7 +28,7 @@ voice:
   qa: true             # transcribe every take and compare with the script; redo takes that are heard differently
   qa_retries: 2
   # language: en       # en / es / zh; detected from the script when left out
-  # elevenlabs_model: eleven_v3   # best pronunciation for Chinese (multilingual_v2 misreads some characters)
+  # elevenlabs_model: eleven_v4   # best for Chinese (multilingual_v2 misreads some characters); for English v2 is faster
   kokoro_voice: am_michael
   kokoro_speed: 1.08
 
