@@ -40,21 +40,75 @@ def detect_crop(path, dur):
     return f"{w - w % 2}:{h - h % 2}:{c[2]}:{c2[3]}"
 
 
-def analyze(path, crop=None, rate=6):
-    """Tiny grayscale pass: luma per sample + cut points."""
+def _shots(luma, dark, diff, cuts, rate):
+    shots = []
+    for a, b in zip(cuts[:-1], cuts[1:]):
+        if b - a < 2: continue
+        motion = diff[a + 1:b].mean() if b - a > 1 else 0
+        shots.append(dict(t0=a / rate, t1=b / rate, luma=float(luma[a:b].mean()), dark=float(dark[a:b].mean()), motion=float(motion)))
+    return shots
+
+
+def profile(path, crop=None, rate=6):
+    """Frame-level look at a trailer (tiny grayscale pass + audio level).
+    Returns dict(rate, shots, luma, diff, bad, cut, loud, subs):
+      bad[i]  -> black / fade / flat title-card sample, never used
+      cut[i]  -> a cut happens at sample i
+      loud[i] -> audio level in dB (for picking the moments where the film sound should play alone)
+      subs    -> the trailer has burned-in subtitles at the bottom"""
     vf = (f"crop={crop}," if crop else "") + f"fps={rate},scale=48:27"
     raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-vf", vf, "-f", "rawvideo", "-pix_fmt", "gray", "-"],
                          capture_output=True, check=True).stdout
     fr = np.frombuffer(raw, np.uint8).reshape(-1, 27, 48).astype(np.float32)
-    luma = fr.mean((1, 2)); dark = (fr < 22).mean((1, 2))
+    n = len(fr); luma = fr.mean((1, 2)); dark = (fr < 22).mean((1, 2)); std = fr.std((1, 2))
     diff = np.r_[0, np.abs(np.diff(fr, axis=0)).mean((1, 2))]
-    cuts = [0] + [i for i in range(1, len(fr)) if diff[i] > 28 and diff[i] > 2.5 * np.median(diff[max(0, i - 6):i + 6] + 1)] + [len(fr)]
-    shots = []
-    for a, b in zip(cuts[:-1], cuts[1:]):
-        if b - a < 2: continue
-        seg_l = luma[a:b]; seg_d = dark[a:b]; motion = diff[a + 1:b].mean() if b - a > 1 else 0
-        shots.append(dict(t0=a / rate, t1=b / rate, luma=float(seg_l.mean()), dark=float(seg_d.mean()), motion=float(motion)))
-    return shots
+    cuts = [0] + [i for i in range(1, n) if diff[i] > 28 and diff[i] > 2.5 * np.median(diff[max(0, i - 6):i + 6] + 1)] + [n]
+    cut = np.zeros(n, bool); cut[[c for c in cuts[1:-1]]] = True
+    static = np.convolve(diff < 1.2, np.ones(3), "same") >= 3
+    bad = (luma < 20) | (dark > 0.8) | (std < 11) | (static & (std < 24))          # black, fades, flat cards with text
+    bad = np.convolve(bad, np.ones(3), "same") > 0                                      # and the frame on each side
+    sr = 4800; hop = sr // rate
+    a = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-vn", "-ac", "1", "-ar", str(sr), "-f", "f32le", "-"], capture_output=True).stdout
+    x = np.frombuffer(a, np.float32)
+    loud = np.full(n, -60.0, np.float32)
+    if len(x) > hop:
+        m = min(n, len(x) // hop); r = np.sqrt((x[:m * hop].reshape(m, hop) ** 2).mean(1)); loud[:m] = 20 * np.log10(r + 1e-5)
+    return dict(rate=rate, shots=_shots(luma, dark, diff, cuts, rate), luma=luma, diff=diff, bad=bad, cut=cut, loud=loud, subs=hardsubs(path, crop))
+
+
+def hardsubs(path, crop=None):
+    """True when the picture carries burned-in subtitles (dense lettering in the bottom band, frame after frame)."""
+    vf = (f"crop={crop}," if crop else "") + "fps=1,scale=256:144"
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-vf", vf, "-f", "rawvideo", "-pix_fmt", "gray", "-"], capture_output=True).stdout
+    if len(raw) < 256 * 144: return False
+    fr = np.frombuffer(raw, np.uint8)[: len(raw) // (256 * 144) * 256 * 144].reshape(-1, 144, 256).astype(np.int16)
+    fr = fr[int(len(fr) * 0.1): int(len(fr) * 0.85)]                 # skip studio logos and the end card
+    if len(fr) < 5: return False
+    edge = (np.abs(np.diff(fr, axis=2)) > 40) & (fr[:, :, 1:] > 150)       # sharp bright strokes = lettering
+    def dens(y0, y1): return edge[:, int(144 * y0):int(144 * y1), 50:206].mean((1, 2))
+    low, mid = dens(0.78, 0.97), dens(0.50, 0.67)
+    hit = (low > 0.025) & (low > 2.5 * mid + 0.005)
+    return bool(hit.mean() > 0.3)
+
+
+def sub_crop(crop, w, h):
+    """Crop that drops the bottom fifth (where burned-in subtitles sit), same aspect ratio."""
+    cw, ch, cx, cy = map(int, crop.split(":")) if crop else (w, h, 0, 0)
+    nh = int(ch * 0.8) // 2 * 2; nw = int(cw * 0.8) // 2 * 2
+    return f"{nw}:{nh}:{cx + (cw - nw) // 2}:{cy}"
+
+
+def loudness(path, start=0.0, length=300):
+    """Integrated loudness (LUFS) of the sound track (first 5 minutes is plenty for a trailer or a film sample)."""
+    out = subprocess.run(["ffmpeg", "-v", "info", "-nostdin", "-ss", f"{start:.1f}", "-t", str(length), "-i", str(path), "-vn",
+                          "-af", "ebur128=framelog=quiet", "-f", "null", "-"], capture_output=True, text=True).stderr
+    m = re.findall(r"I:\s+(-?[\d.]+) LUFS", out)
+    v = float(m[-1]) if m else -20.0
+    return v if v > -60 else -20.0
+
+
+def analyze(path, crop=None, rate=6):
+    return profile(path, crop, rate)["shots"]
 
 
 def good_shots(shots, dur, skip_head=0.07, skip_tail=0.13, use_range=None, exclude=()):

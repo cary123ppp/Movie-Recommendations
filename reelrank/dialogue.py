@@ -24,7 +24,7 @@ def transcribe(trailer, cache_json):
         raise SystemExit("Original-audio moments need faster-whisper:  python -m pip install faster-whisper")
     if _model is None:
         print("  loading speech model (first time downloads ~500MB)...")
-        _model = WhisperModel("small.en", compute_type="int8")
+        _model = WhisperModel("small.en", device="cpu", compute_type="int8")   # CPU: a half-installed CUDA crashes otherwise
     wav = cache_json.with_suffix(".wav")
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(trailer), "-vn", "-ac", "1", "-ar", "16000", str(wav)], check=True)
     segs, _ = _model.transcribe(str(wav), word_timestamps=True, language="en", vad_filter=True)

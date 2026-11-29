@@ -11,6 +11,8 @@ GOLD = (236, 186, 98)
 ROMAN = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII", "XIII", "XIV", "XV"]
 PKG = 3.6           # seconds the title package stays up at the start of each film
 ART_LEN = 1.8       # seconds the big brush title stays up (timed to an explosion mid-film)
+HOOK_PKG = 3.2      # the opening title card leaves after this; the hook montage then plays clean with captions
+OUTRO_Q = 3.0       # same for the closing question
 
 LAY = {
     "h": dict(W=1920, H=1080, band=(0, 1080), cap_y=968, cap_size=56, cap_max=1500),
@@ -297,23 +299,26 @@ def cta(cv, f, lt):
 
 
 # ---------- captions ----------
-def _chunks(words):
+def _chunks(words, most=6):
+    """Caption lines: a phrase at a time (up to `most` words), broken at punctuation, so the line stays put while it is read."""
     out, cur = [], []
-    for w in words:
-        cur.append(w)
-        if len(cur) == 3 or re.search(r"[.,?!;:]$", w[0]): out.append(cur); cur = []
+    for i, w in enumerate(words):
+        cur.append(w); left = len(words) - i - 1
+        end = re.search(r"[.?!;:]$", w[0]) or (re.search(r",$", w[0]) and len(cur) >= 3) or len(cur) >= most
+        if end and 0 < left < 2 and not re.search(r"[.?!]$", w[0]): end = False          # don't strand one word
+        if end: out.append(cur); cur = []
     if cur: out.append(cur)
     res = []
     for i, c in enumerate(out):
         end = out[i + 1][0][1] if i + 1 < len(out) else c[-1][2] + 0.35
-        res.append((c[0][1], min(end, c[-1][2] + 0.4), c))
+        res.append((c[0][1] - 0.05, min(end, c[-1][2] + 0.5), c))
     return res
 
 def draw_caption(cv, t):
     L = S["lay"]
     for a, b, kind, c in S["caps"]:
         if not (a <= t < b): continue
-        p = ease((t - a) / 0.1)
+        p = ease((t - a) / 0.08)
         if kind == "quote":
             q = "“" + c.strip().strip('"').strip() + "”"
             size = fit(q, CINZEL, L["cap_size"] + 8, 700, 1, L["cap_max"])
@@ -326,7 +331,7 @@ def draw_caption(cv, t):
         if tot > L["cap_max"]:
             size = int(size * L["cap_max"] / tot); imgs = [cap_word(w, size, False) for w in words]; sp = size * 0.28
             tot = sum(i.width for i in imgs) + sp * (len(imgs) - 1)
-        pop = 1 + 0.10 * (1 - p); x = S["W"] / 2 - tot * pop / 2
+        pop = 1 + 0.06 * (1 - p); x = S["W"] / 2 - tot * pop / 2
         for (w, ws, we), ww, im in zip(c, words, imgs):
             on = ws <= t < we + 0.02
             im2 = cap_word(ww, size, True) if on else im
@@ -351,19 +356,20 @@ def outro(cv, s, lt):
         return
     u = lt - la; films = sorted(S["ep"]["films"], key=lambda f: f["rank"]); n = len(films)
     hfmt = S["fmt"] == "h"
-    reveal(cv, "THE RANKING", CINZEL, 64 if hfmt else 70, "white", W / 2, 150 if hfmt else 330, u, 0.05, 0.4, w=800, track=14, track_from=40)
-    rule(cv, W / 2, 205 if hfmt else 395, 220, ease(ramp(u, 0.15, 0.6)))
-    row_h = min(110, (700 if hfmt else 900) / max(1, n)); y0 = (280 if hfmt else 500) + row_h / 2
+    reveal(cv, "THE RANKING", CINZEL, 72 if hfmt else 70, "white", W / 2, 110 if hfmt else 330, u, 0.05, 0.4, w=800, track=14, track_from=40)
+    rule(cv, W / 2, 168 if hfmt else 395, 220, ease(ramp(u, 0.15, 0.6)))
+    row_h = min(110, (790 if hfmt else 900) / max(1, n)); y0 = (200 if hfmt else 500) + row_h / 2
     for i, f in enumerate(films):
         m = S["metas"][f["key"]]; y = y0 + i * row_h; t0 = 0.2 + i * 0.12
         col = "gold" if f["rank"] == 1 else "white"
         if hfmt:
-            reveal(cv, f"Nº {f['rank']}", CINZEL, 44, "gold", 430, y, u, t0, 0.35, w=800, anchor="lm", dx=40, dy=0)
+            fs = int(min(60, row_h * 0.66))
+            reveal(cv, f"Nº {f['rank']}", CINZEL, fs - 4, "gold", 330, y, u, t0, 0.35, w=800, anchor="lm", dx=40, dy=0)
             title = f["title"].upper()
-            reveal(cv, title, CINZEL, fit(title, CINZEL, 48, 700, 3, 760), col, 560, y, u, t0 + 0.04, 0.35, w=700, track=3, anchor="lm", dx=40, dy=0)
+            reveal(cv, title, CINZEL, fit(title, CINZEL, fs, 700, 3, 900), col, 500, y, u, t0 + 0.04, 0.35, w=700, track=3, anchor="lm", dx=40, dy=0)
             nf, half = stars_for(m["imdb"]); pops = [back(ramp(u, t0 + 0.2 + k * 0.05, t0 + 0.45 + k * 0.05)) for k in range(5)]
-            st = orn.stars(nf, half, 15, pops); place(cv, st, 1490 - st.width, y, "lm", 0.5)
-            reveal(cv, f"{m['imdb']}", MONT, 30, "white", 1510, y, u, t0 + 0.2, 0.35, w=700, anchor="lm", dy=0)
+            st = orn.stars(nf, half, 18, pops); place(cv, st, 1560 - st.width, y, "lm", 0.5)
+            reveal(cv, f"{m['imdb']}", MONT, 36, "white", 1580, y, u, t0 + 0.2, 0.35, w=700, anchor="lm", dy=0)
         else:
             reveal(cv, f"Nº {f['rank']}", CINZEL, 46, "gold", 80, y - 22, u, t0, 0.35, w=800, anchor="lm", dx=40, dy=0)
             title = f["title"].upper()
@@ -372,7 +378,7 @@ def outro(cv, s, lt):
             st = orn.stars(nf, half, 13, pops); place(cv, st, 212, y + 30, "lm", 0.5)
             reveal(cv, f"{m['rating_label']} {m['imdb']}", MONT, 24, "white", 212 + st.width + 14, y + 30, u, t0 + 0.2, 0.35, w=600, anchor="lm", dy=0)
     name = S["brand"]["name"]
-    reveal(cv, f"Follow {name} for more rankings", LIME, 40 if hfmt else 42, "gold", W / 2, (1000 if hfmt else 1540), u, 0.8, 0.5, track=2, sweep_t=1.2, glow=0.4)
+    reveal(cv, f"Follow {name} for more rankings", LIME, 40 if hfmt else 42, "gold", W / 2, (1030 if hfmt else 1540), u, 0.8, 0.5, track=2, sweep_t=1.2, glow=0.4)
     flash(cv, 0.6 * (1 - ramp(u, 0, 0.12)))
 
 
@@ -416,10 +422,17 @@ def frame(base, t):
         draw_caption(cv, t); black(cv, ramp(lt, s["dur"] - 0.12, s["dur"]) * 0.0)
         return cv.convert("RGB")
     if kind == "hook" or (kind == "outro" and lt < s["list_at"]):
-        a = base.astype(np.float32) * (0.5 if kind == "hook" else 0.42) + embers(t) * 0.6
+        hold = HOOK_PKG if kind == "hook" else OUTRO_Q; k = 1 - ease(ramp(lt, hold, hold + 0.35))
+        dim = (0.5 if kind == "hook" else 0.42) * k + 0.95 * (1 - k)
+        a = base.astype(np.float32) * dim + embers(t) * 0.6 * k
         cv = Image.fromarray(np.clip(a, 0, 255).astype(np.uint8)).convert("RGBA")
-        if kind == "hook": hook(cv, lt)
-        else: outro(cv, s, lt)
+        if k > 0:
+            layer = Image.new("RGBA", cv.size, (0, 0, 0, 0))
+            hook(layer, lt) if kind == "hook" else outro(layer, s, lt)
+            cv.alpha_composite(layer if k >= 0.999 else _fade(layer, k))
+        if k < 1:
+            if hfmt: cv.alpha_composite(S["bscrim"], (0, H - S["bscrim"].height))
+            draw_caption(cv, t)
         return cv.convert("RGB")
     a = base.astype(np.float32) * 0.32 + embers(t) * 0.9 + S["rng"].normal(0, 4, (H, W))[..., None]
     cv = Image.fromarray(np.clip(a, 0, 255).astype(np.uint8)).convert("RGBA")
@@ -445,8 +458,11 @@ def setup(fmt, tl, ep, metas, vo, brand):
             off = s["start"] + b["at"]
             if b["type"] == "orig":
                 caps.append((off + 0.1, off + b["dur"] - 0.05, "quote", b["quote"])); continue
-            if s["kind"] != "film": continue
-            caps += [(a + off, bb + off, "words", [(w, ws + off, we + off) for w, ws, we in c]) for a, bb, c in _chunks(vo[b["key"]]["words"])]
+            if b["type"] != "vo": continue
+            lo = s["start"] + (HOOK_PKG if s["kind"] == "hook" else OUTRO_Q if s["kind"] == "outro" else 0)
+            hi = s["start"] + (s["list_at"] if s["kind"] == "outro" else s["dur"])
+            caps += [(max(a + off, lo), min(bb + off, hi), "words", [(w, ws + off, we + off) for w, ws, we in c])
+                     for a, bb, c in _chunks(vo[b["key"]]["words"]) if bb + off > lo + 0.3 and a + off < hi]
     S["caps"] = sorted(caps, key=lambda c: -c[0])
 
 

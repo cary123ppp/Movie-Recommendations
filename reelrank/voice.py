@@ -88,7 +88,7 @@ def refine_with_whisper(wav, words):
         return words
     global _whisper
     try: _whisper
-    except NameError: _whisper = WhisperModel("base.en", compute_type="int8")
+    except NameError: _whisper = WhisperModel("base.en", device="cpu", compute_type="int8")
     segs, _ = _whisper.transcribe(str(wav), word_timestamps=True, language="en")
     heard = [w for s in segs for w in (s.words or [])]
     if abs(len(heard) - len(words)) > max(2, len(words) * 0.15): return words

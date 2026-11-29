@@ -8,10 +8,10 @@ from . import movies, trailer, voice, render, dialogue, semantic, music, beats
 
 VO_IN = 0.25        # narration starts right on the hero shot
 HERO = 2.0          # hold on the film's hero shot while the title package plays
-HOOK_CUT = 0.45     # hook montage cut length
+HOOK_CUT = 0.6      # hook montage: one trailer shot per cut
 SPEED_FIRST, SPEED_LAST = 1.15, 0.8   # cut-length multiplier: first film -> #1 (the countdown speeds up)
 ART_LEN = render.ART_LEN
-LIST = 3.4          # ranking card at the very end
+LIST = 5.5          # ranking card at the very end (long enough to read / screenshot)
 PAD = 0.15          # breathing room around an original-audio moment
 
 GRADE = ("eq=contrast=1.12:saturation=1.12:gamma=0.95,"
@@ -21,23 +21,24 @@ GLOW = ("format=gbrp,split[gm][gg];[gg]gblur=sigma=16,curves=all='0/0 0.6/0.03 1
 WARM = "colorchannelmixer=rr=1.06:gg=0.97:bb=0.86"
 
 
-def _zoom(d, zin):
-    return f"(1+0.06*t/{d:.3f})" if zin else f"(1.06-0.06*t/{d:.3f})"
+def _zp(w, h, d, zin):
+    """Slow push in/out. zoompan with a fixed output size (per-frame scale crashes some Windows ffmpeg builds)."""
+    n = max(1, round(d * FPS)); z = f"1+0.06*on/{n}" if zin else f"1.06-0.06*on/{n}"
+    return f"zoompan=z='{z}':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d=1:s={w}x{h}:fps={FPS}"
 
 
 def shape(fmt, kind, d, zin):
     """ffmpeg filter for one clip. kind: mont (main picture), full (9:16 full-bleed), card (blurred background)."""
-    z = _zoom(max(d, 0.1), zin)
     if kind == "card":
         if fmt == "h": return f"crop='min(iw,ih*16/9)':'min(ih,iw*9/16)',scale=1920:1080,gblur=sigma=6,eq=saturation=0.7,{WARM},vignette=PI/3.2"
         return f"crop='min(iw,ih*9/16)':ih,scale=1080:1920,gblur=sigma=8,eq=saturation=0.7,{WARM},vignette=PI/3.2"
     if fmt == "h":
-        return (f"crop='min(iw,ih*16/9)':'min(ih,iw*9/16)',scale=w='trunc(1920*{z}/2)*2':h=-2:eval=frame,crop=1920:1080,"
+        return (f"crop='min(iw,ih*16/9)':'min(ih,iw*9/16)',scale=1920:1080,{_zp(1920, 1080, d, zin)},"
                 f"{GRADE},{GLOW},vignette=PI/5,noise=alls=3:allf=t")
     if kind == "full":
-        return (f"crop='min(iw,ih*9/16)':ih,scale=w='trunc(1080*{z}/2)*2':h=-2:eval=frame,crop=1080:1920,"
+        return (f"crop='min(iw,ih*9/16)':ih,scale=1080:1920,{_zp(1080, 1920, d, zin)},"
                 f"{GRADE},{GLOW},vignette=PI/4,noise=alls=3:allf=t")
-    return (f"crop='min(iw,ih*16/9)':'min(ih,iw*9/16)',scale=w='trunc(1080*{z}/2)*2':h=-2:eval=frame,crop=1080:608,"
+    return (f"crop='min(iw,ih*16/9)':'min(ih,iw*9/16)',scale=1080:608,{_zp(1080, 608, d, zin)},"
             f"{GRADE},{GLOW},vignette=PI/6,noise=alls=3:allf=t,pad=1080:1920:0:690:black")
 
 
@@ -49,9 +50,14 @@ def sentences(text):
 def _source(path, f, key, skip):
     info = trailer.probe(path)
     crop = f.get("crop") or trailer.detect_crop(path, info["dur"])
-    return dict(key=key, path=str(path), crop=crop, dur=info["dur"], shots=trailer.analyze(path, crop), use_range=f.get("use_range"),
+    prof = trailer.profile(path, crop)
+    subs = f.get("hardsubs", prof["subs"])
+    if subs and not f.get("crop"):
+        crop = trailer.sub_crop(crop, info["w"], info["h"])
+        print(f"  {Path(path).name}: burned-in subtitles found, cropping them off (hardsubs: false in the episode file to keep them)")
+    return dict(key=key, path=str(path), crop=crop, dur=info["dur"], prof=prof, shots=prof["shots"], use_range=f.get("use_range"),
                 exclude=[tuple(x) for x in f.get("exclude", [])], hero_at=f.get("hero_at", f.get("card_at")), skip=skip,
-                lines=None, audio=dialogue.has_audio(path))
+                lines=None, audio=dialogue.has_audio(path), lufs=trailer.loudness(path, info["dur"] * 0.1 if info["dur"] > 900 else 0.0))
 
 
 def prepare_films(ep, cfg):
@@ -171,7 +177,8 @@ def build_timeline(ep, vo):
         for o in f["_orig"]: origs.setdefault(o["after_sentence"], []).append(o)
         for k, end_sent in f["_parts"]:
             blocks.append(dict(type="vo", key=k, at=round(x, 3), dur=vo[k]["dur"])); x += vo[k]["dur"]
-            if end_sent in f.get("_pauses", []) and end_sent not in origs: x += beats.PAUSE
+            if end_sent in f.get("_pauses", []) and end_sent not in origs:          # narration stops, the film sound plays alone
+                blocks.append(dict(type="brk", at=round(x + 0.05, 3), dur=beats.PAUSE)); x += beats.PAUSE + 0.15
             for o in origs.get(end_sent, []):
                 x = max(x + 0.1, HERO + 0.4); d = (o["at"][1] - o["at"][0]) + 2 * PAD
                 blocks.append(dict(type="orig", film=f["key"], at=round(x, 3), dur=round(d, 3), t0=o["at"][0] - PAD, quote=o["quote"])); x += d + 0.12
@@ -184,55 +191,89 @@ def build_timeline(ep, vo):
 ACTION_TXT = "an explosion in a war movie, intense battle action, soldiers firing guns"
 
 
-class ShotChooser:
-    """Picks clips from one trailer: matched to the narration when CLIP is available, else spread evenly."""
+class Picker:
+    """Chooses continuous stretches of one trailer. A stretch keeps the trailer's own cuts and its own sound, never starts
+    or ends on a sliver of a shot, and never contains black, fade, logo or title-card frames."""
+    SLIVER = 0.3
+
     def __init__(self, src, cfg, avoid=()):
-        self.src = src
-        ex = list(src.get("exclude", ())) + list(avoid)
+        self.src = src; p = src["prof"]; r = self.r = p["rate"]; dur = src["dur"]
         sk = src.get("skip", (0.07, 0.13))
-        self.good, self.lo, self.hi = trailer.good_shots(src["shots"], src["dur"], sk[0], sk[1], use_range=src.get("use_range"), exclude=ex)
-        self.used = np.zeros(len(self.good)); self.last = -1; self.emb = None
-        if cfg.get("semantic_shots", True) and semantic.available():
+        self.lo, self.hi = src.get("use_range") or (dur * sk[0], dur * (1 - sk[1]))
+        bad = p["bad"].copy()
+        for a, b in list(src.get("exclude", ())) + list(avoid):
+            bad[max(0, int(a * r)):int(b * r) + 1] = True
+        self.cbad = np.r_[0, np.cumsum(bad)]
+        self.cuts = np.where(p["cut"])[0] / r
+        d = p["diff"]; self.cm = np.r_[0, np.cumsum(d)]; self.mmu, self.msd = float(d.mean()), float(d.std() + 1e-6)
+        ld = p["loud"]; self.cl = np.r_[0, np.cumsum(ld)]; self.lmu, self.lsd = float(ld.mean()), float(ld.std() + 1e-6)
+        lu = p["luma"]; self.clu = np.r_[0, np.cumsum(lu)]
+        bounds = [0.0] + list(self.cuts) + [dur]; st = set()
+        for a, b in zip(bounds[:-1], bounds[1:]):
+            x = a
+            while x < b - 0.5: st.add(round(x, 3)); x += 0.7          # long shots can be entered part-way
+        self.starts = np.array(sorted(t for t in st if self.lo <= t < self.hi)) if st else np.array([self.lo])
+        self.used, self.last, self._hero = [], None, None
+        self.shots = [sh for sh in src["shots"] if sh["t1"] - sh["t0"] >= 0.5]; self.emb = None
+        if cfg.get("semantic_shots", True) and semantic.available() and self.shots:
             try:
-                cache = Path(cfg["cache_dir"]) / "clip" / (Path(src["path"]).stem + f"_{len(self.good)}_{int(self.lo)}_{int(self.hi)}.npz")
+                cache = Path(cfg["cache_dir"]) / "clip" / (Path(src["path"]).stem + f"_{len(self.shots)}.npz")
                 cache.parent.mkdir(parents=True, exist_ok=True)
-                self.emb = semantic.shot_embeddings(src["path"], self.good, src.get("crop"), cache)
+                self.emb = semantic.shot_embeddings(src["path"], self.shots, src.get("crop"), cache)
+                self.act = self.emb @ semantic.text_embeddings([ACTION_TXT])[0]
             except Exception as e:
-                print("  (shot matching unavailable:", e, ")")
-        m = np.array([s["motion"] for s in self.good]); l = np.array([s["luma"] for s in self.good])
-        self.punch = (m - m.mean()) / (m.std() + 1e-6) - np.abs(l - 105) / 60          # lively and well exposed
-        if self.emb is not None:
-            self.punch = self.punch + 4 * (self.emb @ semantic.text_embeddings([ACTION_TXT])[0])
+                print("  (shot matching unavailable:", e, ")"); self.emb = None
 
-    def hero(self, need=HERO + 0.2):
-        if self.src.get("hero_at") is not None: return float(self.src["hero_at"]), -1
-        long = [i for i, s in enumerate(self.good) if s["t1"] - s["t0"] >= need * 0.8] or list(range(len(self.good)))
-        i = max(long, key=lambda i: self.punch[i]); self.used[i] += 2
-        return trailer.clip_from(self.good[i], need, self.lo, self.hi), i
+    def _i(self, t): return min(len(self.cbad) - 1, max(0, int(round(t * self.r))))
 
-    def best(self, n, L):
-        order = list(np.argsort(-self.punch))[:max(n, 1)]
-        for i in order: self.used[i] += 1
-        return [trailer.clip_from(self.good[i], L, self.lo, self.hi) for i in order]
+    def stat(self, t, L):
+        i0, i1 = self._i(t), max(self._i(t) + 1, self._i(t + L))
+        n = i1 - i0
+        return dict(bad=self.cbad[i1] - self.cbad[i0], motion=((self.cm[i1] - self.cm[i0]) / n - self.mmu) / self.msd,
+                    loud=((self.cl[i1] - self.cl[i0]) / n - self.lmu) / self.lsd, luma=(self.clu[i1] - self.clu[i0]) / n)
 
-    def plan(self, slots, texts):
-        n = len(slots)
-        if n == 0: return []
-        if self.emb is None:
-            idx = np.linspace(0, len(self.good) - 1, n).round().astype(int) if n > 1 else [len(self.good) // 2]
-            out = []
-            for i, L in zip(idx, slots):
-                if self.used[i] >= 2: i = int(np.argmin(self.used))
-                self.used[i] += 1
-                out.append(trailer.clip_from(self.good[i], L, self.lo, self.hi))
-            return out
-        tem = semantic.text_embeddings(texts); out = []
-        for i, L in enumerate(slots):
-            score = self.emb @ tem[i] + 0.05 * self.punch - 0.08 * self.used
-            if self.last >= 0: score[self.last] -= 1.0
-            j = int(np.argmax(score)); self.used[j] += 1; self.last = j
-            out.append(trailer.clip_from(self.good[j], L, self.lo, self.hi))
-        return out
+    def _shot(self, t):
+        for i, sh in enumerate(self.shots):
+            if sh["t0"] <= t + 0.2 < sh["t1"]: return i
+        return None
+
+    def pick(self, L, mode="info", text=None, strict=True):
+        """Start time of a clean L-second stretch. mode: action | info | tension | emotion | loud | hero."""
+        tem = semantic.text_embeddings([text])[0] if (text and self.emb is not None) else None
+        best, best_s = None, -1e9
+        for level in ((0, True), (0, False), (99, False)):
+            for t in self.starts:
+                if t + L > self.hi: continue
+                inner = self.cuts[(self.cuts > t + 0.02) & (self.cuts < t + L - 0.02)]
+                if level[1] and len(inner) and (inner[0] - t < self.SLIVER or t + L - inner[-1] < self.SLIVER): continue
+                st = self.stat(t, L)
+                if st["bad"] > level[0]: continue
+                m, nc = st["motion"], len(inner)
+                if mode == "action": sc = m + 0.25 * min(nc, 3)
+                elif mode == "loud": sc = 1.4 * st["loud"] + 0.4 * m - 0.2 * nc
+                elif mode == "hero": sc = 0.5 * m - 0.8 * nc - abs(st["luma"] - 110) / 50
+                elif mode in ("tension", "emotion"): sc = -0.35 * abs(m) - 0.5 * nc
+                else: sc = 0.3 * m
+                sc -= st["bad"] * 0.5
+                if self.emb is not None:
+                    i = self._shot(t)
+                    if i is not None:
+                        sc += 3.0 * float(self.emb[i] @ tem) if tem is not None else 0
+                        if mode in ("action", "loud", "hero"): sc += 2.0 * float(self.act[i])
+                for a, b in self.used:
+                    ov = max(0.0, min(b, t + L) - max(a, t))
+                    if ov > 0: sc -= 4 * ov / L + 1
+                if self.last is not None and t >= self.last: sc += 0.4          # story moves forward through the trailer
+                if sc > best_s: best, best_s = float(t), sc
+            if best is not None and (best_s > -3 or level[0] == 99): break
+        if best is None: best = max(self.lo, min(self.hi - L, self.lo))
+        self.used.append((best, best + L)); self.last = best + L
+        return best
+
+    def hero(self):
+        if self.src.get("hero_at") is not None: return float(self.src["hero_at"])
+        if self._hero is None: self._hero = self.pick(HERO + 0.1, "hero")
+        return self._hero
 
 
 def _spoken(sec, vo):
@@ -248,16 +289,23 @@ def _spoken(sec, vo):
     return spans
 
 
-def _split_mood(a, b, mood_at, speed, beat_times, sec_start):
-    """Cut points between a and b; each clip's length follows the mood of the sentence being spoken."""
-    bounds = [a]; x = a
-    while b - x > 0.05:
-        L = beats.CUT[mood_at(x + 0.2)] * speed
-        x = min(b, x + L)
-        if b - x < 0.35: x = b
-        bounds.append(x)
-    local = [t - sec_start for t in beat_times if sec_start + a < t < sec_start + b]
-    return music.snap(bounds, local, a, b)
+def _runs(a, b, spans, moods, speed, beat_times, sec_start):
+    """Split [a, b] into stretches: a new stretch at every sentence start, long sentences split by their mood.
+    Returns [(a, b, mood, sentence)]."""
+    def which(tm):
+        idx = [i for i, sp in enumerate(spans) if sp[0] <= tm + 0.3]
+        return idx[-1] if idx else 0
+    pts = [a] + [sp[0] for sp in spans if a + 0.8 < sp[0] < b - 0.8] + [b]
+    out = []
+    for x, y in zip(pts[:-1], pts[1:]):
+        i = which(x + 0.05); mood = moods[i] if spans else "info"
+        n = max(1, round((y - x) / (beats.RUN[mood] * speed)))
+        out += [x + (y - x) * k / n for k in range(n)]
+    bounds = music.snap(out + [b], [t - sec_start for t in beat_times if sec_start + a < t < sec_start + b], a, b, min_len=0.7)
+    res = []
+    for x, y in zip(bounds[:-1], bounds[1:]):
+        i = which((x + y) / 2); res.append((x, y, moods[i] if spans else "info", spans[i][2] if spans else ""))
+    return res
 
 
 def _split(a, b, L, beats, sec_start):
@@ -268,14 +316,14 @@ def _split(a, b, L, beats, sec_start):
 
 def build_jobs(ep, tl, vo, sources, cfg, beat_times):
     jobs = []; films = {f["key"]: f for f in ep["films"]}; keys = [f["key"] for f in ep["films"]]; top = keys[-1]
-    choosers = {}
-    def chooser(k):
-        if k not in choosers:
+    pickers = {}
+    def picker(k):
+        if k not in pickers:
             f = films[k]; same = sources[k]["dlg"] is sources[k]
             avoid = [(o["at"][0] - 0.5, o["at"][1] + 0.5) for o in f["_orig"]] if same else []
             if same and ep.get("_cold") and ep["_cold"]["film"] == k: avoid.append((ep["_cold"]["at"][0] - 0.5, ep["_cold"]["at"][1] + 0.5))
-            choosers[k] = ShotChooser(sources[k], cfg, avoid)
-        return choosers[k]
+            pickers[k] = Picker(sources[k], cfg, avoid)
+        return pickers[k]
     def frames(sec, a, b): return round((sec["start"] + b) * FPS) - round((sec["start"] + a) * FPS)
     def add(sec, kind, src, t, a, b, audio=True):
         n = frames(sec, a, b)
@@ -286,49 +334,36 @@ def build_jobs(ep, tl, vo, sources, cfg, beat_times):
             b = sec["blocks"][0]; add(sec, "mont", sources[b["film"]]["dlg"], b["t0"], 0, sec["dur"], audio=False); continue
         if sec["kind"] == "hook":
             bounds = _split(0, sec["dur"], HOOK_CUT, beat_times, S); n = len(bounds) - 1
-            per = {k: chooser(k).best(n, HOOK_CUT + 0.1) for k in keys}
             order = [keys[::-1][i % len(keys)] for i in range(n)]          # #1 first, then round-robin
             for i in range(n):
-                k = order[i]; lst = per[k]; add(sec, "full", sources[k], lst[(i // len(keys)) % len(lst)], bounds[i], bounds[i + 1])
+                k = order[i]; L = bounds[i + 1] - bounds[i]
+                add(sec, "full", sources[k], picker(k).pick(L + 0.05, "action"), bounds[i], bounds[i + 1])
             continue
         if sec["kind"] == "outro":
-            la = sec["list_at"]; bounds = _split(0, la, 0.6, beat_times, S); n = len(bounds) - 1
-            picks = chooser(top).plan([0.7] * n, [films[top]["title"]] * n)
-            for i in range(n): add(sec, "full", sources[top], picks[i], bounds[i], bounds[i + 1])
-            add(sec, "card", sources[top], chooser(top).hero()[0], la, sec["dur"], audio=False)
+            la = sec["list_at"]; pk = picker(top)
+            bounds = _split(0, la, 1.6, beat_times, S)
+            for i in range(len(bounds) - 1):
+                L = bounds[i + 1] - bounds[i]; add(sec, "full", sources[top], pk.pick(L + 0.05, "emotion"), bounds[i], bounds[i + 1])
+            add(sec, "card", sources[top], pk.hero(), la, sec["dur"], audio=False)
             continue
-        k = sec["key"]; src = sources[k]; ch = chooser(k); f = films[k]
+        k = sec["key"]; src = sources[k]; pk = picker(k); f = films[k]
         prog = keys.index(k) / max(1, len(keys) - 1); speed = SPEED_FIRST + (SPEED_LAST - SPEED_FIRST) * prog
         spans = _spoken(sec, vo); moods = f.get("_moods") or []
         if len(moods) != len(spans): moods = beats.heuristic([sp[2] for sp in spans])[0]
-        def cur_span(tm):
-            idx = [i for i, sp in enumerate(spans) if sp[0] <= tm + 0.3]
-            return idx[-1] if idx else 0
-        def mood_at(tm):
-            if not spans: return "info"
-            i = cur_span(tm)
-            return "action" if tm > spans[i][1] + 0.2 else moods[i]      # in a pause: let the action breathe fast
-        def said(tm): return spans[cur_span(tm)][2] if spans else f["title"]
-        ht, _ = ch.hero(); add(sec, "mont", src, ht, 0, HERO)
-        cuts, x = [], HERO
-        for b in [b for b in sec["blocks"] if b["type"] == "orig"] + [None]:
+        add(sec, "mont", src, pk.hero(), 0, HERO)
+        segs, x = [], HERO
+        for b in sorted([b for b in sec["blocks"] if b["type"] in ("orig", "brk")], key=lambda b: b["at"]) + [None]:
             end = b["at"] if b else sec["dur"]
-            if end - x > 0.05:
-                bd = _split_mood(x, end, mood_at, speed, beat_times, S); cuts += [("m", bd[i], bd[i + 1], None) for i in range(len(bd) - 1)]
-            if b: cuts.append(("o", b["at"], b["at"] + b["dur"], b)); x = b["at"] + b["dur"]
-        ms = [c for c in cuts if c[0] == "m"]
-        starts = iter(ch.plan([c[2] - c[1] + 0.1 for c in ms], [said((c[1] + c[2]) / 2) for c in ms]))
-        art = None
-        for kind, a, b, blk in cuts:
-            if kind == "m":
-                t = next(starts); add(sec, "mont", src, t, a, b)
-                art_lo = render.CTA_AT + render.CTA_LEN + 0.2 if f.get("cta") else render.PKG + 0.6
-                if art_lo <= a <= sec["dur"] - ART_LEN - 0.3:
-                    sh = next((s_ for s_ in src["shots"] if s_["t0"] <= t + 0.2 < s_["t1"]), None)
-                    if sh:
-                        score = sh["luma"] / 40 + sh["motion"] / 8 + (1 if mood_at(a) == "action" else 0)
-                        if art is None or score > art[0]: art = (score, a)
-            else: add(sec, "mont", src["dlg"], blk["t0"], a, b, audio=False)
+            if end - x > 0.05: segs += [("m",) + r for r in _runs(x, end, spans, moods, speed, beat_times, S)]
+            if b: segs.append((b["type"], b["at"], b["at"] + b["dur"], b, "")); x = b["at"] + b["dur"]
+        art = None; art_lo = render.CTA_AT + render.CTA_LEN + 0.2 if f.get("cta") else render.PKG + 0.6
+        for kind, a, b, info, text in segs:
+            if kind == "orig": add(sec, "mont", src["dlg"], info["t0"], a, b, audio=False); continue
+            t = pk.pick(b - a + 0.05, "loud" if kind == "brk" else info, text)
+            add(sec, "mont", src, t, a, b)
+            if kind == "m" and art_lo <= a <= sec["dur"] - ART_LEN - 0.3:
+                st = pk.stat(t, min(1.0, b - a)); score = st["motion"] + st["luma"] / 60 + (1 if info == "action" else 0)
+                if art is None or score > art[0]: art = (score, a)
         if art: sec["art_at"] = round(art[1], 3)
     total = sum(j["n"] for j in jobs)
     if total != tl["frames"]: jobs[-1]["n"] += tl["frames"] - total
@@ -359,8 +394,9 @@ def build_stem(jobs, work):
     def one(i_j):
         i, j = i_j; out = sdir / f"s{i:03d}.wav"; d = j["n"] / FPS
         if j["audio"] and j["src"].get("audio"):
+            gain = 10 ** ((STEM_LUFS - j["src"].get("lufs", STEM_LUFS)) / 20)          # every trailer at the same loudness
             run(["ffmpeg", "-v", "error", "-y", "-ss", f"{j['t']:.3f}", "-t", f"{d:.4f}", "-i", j["src"]["path"], "-vn", "-ac", "2", "-ar", "48000",
-                 "-af", f"apad=whole_dur={d:.4f},afade=t=in:d=0.02,afade=t=out:st={max(0, d - 0.03):.4f}:d=0.03", "-t", f"{d:.4f}", str(out)])
+                 "-af", f"volume={gain:.4f},apad=whole_dur={d:.4f},afade=t=in:d=0.02,afade=t=out:st={max(0, d - 0.03):.4f}:d=0.03", "-t", f"{d:.4f}", str(out)])
         else:
             run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", f"{d:.4f}", str(out)])
         return out
@@ -385,9 +421,10 @@ def make_sfx(work):
 
 
 # mix levels (linear gain). Film sound and music are always there; they dip under the narration.
-STEM_OPEN, STEM_UNDER_VO = 1.0, 0.2         # trailer sound: full in gaps, about -14 dB under narration
-MUSIC_OPEN, MUSIC_UNDER_VO, MUSIC_UNDER_LINE = 0.75, 0.32, 0.25
-STEM_PEAK = "acompressor=threshold=-22dB:ratio=5:attack=5:release=150"   # explosions can't jump over the voice
+STEM_LUFS = -18.0                          # each trailer's sound is levelled to this before mixing
+STEM_OPEN, STEM_UNDER_VO = 1.4, 0.42        # trailer sound: loud in gaps and breaks, about -10 dB below that under narration
+MUSIC_OPEN, MUSIC_UNDER_VO, MUSIC_UNDER_LINE, MUSIC_UNDER_BREAK = 0.85, 0.5, 0.3, 0.45
+STEM_PEAK = "acompressor=threshold=-14dB:ratio=3:attack=8:release=200"   # only the biggest explosions get tamed
 RAMP = 0.12
 
 
@@ -397,7 +434,7 @@ def speech_spans(tl, vo):
     for s in tl["sections"]:
         for b in s["blocks"]:
             off = s["start"] + b["at"]
-            if b["type"] == "orig": lines.append((off, off + b["dur"])); continue
+            if b["type"] in ("orig", "brk"): continue
             words = vo[b["key"]]["words"]
             if not words: continue
             cur = [off + words[0][1], off + words[0][2]]
@@ -405,7 +442,14 @@ def speech_spans(tl, vo):
                 if off + ws - cur[1] < 0.3: cur[1] = off + we        # short pauses stay ducked
                 else: narr.append(tuple(cur)); cur = [off + ws, off + we]
             narr.append(tuple(cur))
+    for s in tl["sections"]:
+        for b in s["blocks"]:
+            if b["type"] == "orig": lines.append((s["start"] + b["at"], s["start"] + b["at"] + b["dur"]))
     return narr, lines
+
+
+def break_spans(tl):
+    return [(s["start"] + b["at"], s["start"] + b["at"] + b["dur"]) for s in tl["sections"] for b in s["blocks"] if b["type"] == "brk"]
 
 
 def envelope(total, spans_levels, base, sr=1000):
@@ -446,7 +490,7 @@ def mix_audio(tl, work, sources, stem, vo, track=None, offset=0.0):
         if s["kind"] == "outro": add(w / "impact.wav", s["start"] + s["list_at"], 0.8, sfx)
         for i, b in enumerate(s["blocks"]):
             if b["type"] == "vo": add(w / f"vo_{b['key']}.wav", s["start"] + b["at"], VO_GAIN, voices, VO_FX)
-            else:
+            elif b["type"] == "orig":
                 clip = w / f"orig_{s['key']}_{i}.wav"
                 dialogue.cut_clip(sources[b["film"]]["dlg"]["path"], b["t0"] + PAD, b["t0"] + b["dur"] - PAD, clip, PAD)
                 add(clip, s["start"] + b["at"], 1.1, voices)
@@ -454,7 +498,8 @@ def mix_audio(tl, work, sources, stem, vo, track=None, offset=0.0):
     si = inp("-i", str(stem))
     narr, olines = speech_spans(tl, vo)
     write_env(w / "env_stem.wav", envelope(tot, [(x, STEM_UNDER_VO) for x in narr], STEM_OPEN))
-    write_env(w / "env_music.wav", envelope(tot, [(x, MUSIC_UNDER_VO) for x in narr] + [(x, MUSIC_UNDER_LINE) for x in olines], MUSIC_OPEN))
+    write_env(w / "env_music.wav", envelope(tot, [(x, MUSIC_UNDER_VO) for x in narr] + [(x, MUSIC_UNDER_LINE) for x in olines] +
+                                                 [(x, MUSIC_UNDER_BREAK) for x in break_spans(tl)], MUSIC_OPEN))
     ei = inp("-i", str(w / "env_stem.wav")); em = inp("-i", str(w / "env_music.wav"))
     fl.append(f"[{ei}]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,apad=whole_dur={tot}[es];"
               f"[{em}]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,apad=whole_dur={tot}[em]")

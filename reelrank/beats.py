@@ -7,8 +7,9 @@ import json, re
 from pathlib import Path
 from . import llm
 
-CUT = {"action": 0.5, "info": 0.85, "tension": 1.25, "emotion": 1.5}
-PAUSE = 0.8          # seconds of film-only sound at a dramatic pause
+RUN = {"action": 1.7, "info": 2.4, "tension": 3.0, "emotion": 3.4}   # seconds per continuous trailer stretch (keeps its own cuts)
+CUT = RUN
+PAUSE = 1.8          # seconds of film-only sound when the narration stops
 
 SYS = """You are the editor of a fast movie-ranking video. For each narration sentence decide how the picture should be cut
 and where the narration should pause so the film's own sound (explosions, gunfire, music) can hit on its own.
@@ -58,5 +59,8 @@ def annotate(cfg, ep, sentences_of, cache_dir):
         else:
             moods, pauses = heuristic(sents)
         if "pause_after" in f and f["pause_after"] is not None: pauses = list(f["pause_after"])
-        f["_moods"], f["_pauses"] = moods, [p for p in pauses if 1 <= p < len(sents)]
+        pauses = [p for p in pauses if 1 <= p < len(sents)]
+        if not pauses and not f.get("_orig") and len(sents) >= 4:
+            pauses = heuristic(sents)[1] or [len(sents) // 2 + 1]           # every film gets at least one moment of pure film sound
+        f["_moods"], f["_pauses"] = moods, pauses
     cache.parent.mkdir(parents=True, exist_ok=True); cache.write_text(json.dumps(memo, ensure_ascii=False, indent=1), encoding="utf-8")

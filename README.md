@@ -186,7 +186,8 @@ python -m reelrank build episodes/horror_cant_sleep.yaml
 | `tagline` | 片名下面的一句金色卖点（plan 会自动生成） | `tagline: "Six Men. One Endless Night."` |
 | `movie_file` | 用你电脑上的电影正片做画面素材（镜头更多、更不重样）；原声台词仍从预告片里取 | `movie_file: D:/Movies/BlackHawkDown.mkv` |
 | `moods` | 每句话的节奏：`action` 快切 / `info` 中速 / `tension` 慢 / `emotion` 最慢（默认由 DeepSeek 自动判断） | `moods: [info, info, action, action, emotion]` |
-| `pause_after` | 在第几句后停顿 0.8 秒，让电影原声单独响（默认自动选） | `pause_after: [4]` |
+| `pause_after` | 在第几句后让解说停 1.8 秒，放一段原声（默认自动选，每部至少一处） | `pause_after: [4]` |
+| `hardsubs` | 预告片自带硬字幕时程序会自动裁掉底部；写 `false` 保留原画面，`true` 强制裁掉 | `hardsubs: false` |
 | `fact` | 片名卡右侧的信息（默认根据奥斯卡信息自动生成） | `fact: ["TRUE STORY", "BENGHAZI, 2012"]` |
 | `director` / `imdb` / `year` | 手动覆盖自动查到的信息 | `imdb: 8.6` |
 | `originals` | 原声台词。`[]` = 这部不要原声；只写 `quote` 会自动在预告片里找 | `originals: [{quote: "Earn this.", after_sentence: 4}]` |
@@ -209,7 +210,11 @@ python -m reelrank build episodes/xxx.yaml --config config_horror.yaml
 
 **背景音乐：** 在 `config.yaml` 里填 `music_dir: D:/BGM`（你的音乐文件夹）。每期由 DeepSeek 根据主题从文件名里挑一首，没填 DeepSeek key 时按关键词挑，例如"史诗/震撼/预告/燃"。程序会自动检测节拍，让剪辑点卡在节拍上，并把音乐最高潮的段落对准第 1 名出场。想指定某首，就在文案的 yaml 最上面写 `music: 破晓微光`（写文件名的一部分就行）。
 
-**节奏：** 每句话的剪辑速度跟着内容走：讲爆炸、数字、冲突时快切（约 0.5 秒一刀），讲背景信息时中速，讲紧张对峙时放慢，讲牺牲和情感时最慢；越靠近第 1 名整体越快。每部电影还会自动选一处"戏剧性停顿"，解说停 0.8 秒，让枪炮声单独炸出来。
+**节奏：** 画面按"段"取素材：每句解说配预告片里连续的一段（保留预告片自己的剪辑和声音），一句话换一段。讲爆炸、冲突时一段约 1.7 秒，讲背景信息约 2.4 秒，紧张对峙和情感更长；越靠近第 1 名整体越快。不会出现半个镜头的闪帧，黑场、淡出、片厂标志和预告片自带的字卡会被自动跳过。
+
+**原声爆点：** 每部电影至少有一处，解说停 1.8 秒，画面换到预告片里声音最响的一段，原声开满、音乐压低，然后解说接着讲。找到的原声台词也算一处。
+
+**混音：** 每支预告片的声音先统一响度，再进混音。解说时原声比人声低约 10 dB，能听见但不抢；没有解说的地方原声全开；背景音乐全程都在。
 
 **艺术大标题：** 每部电影中段，程序会找一个最亮、最激烈的镜头（通常是爆炸），在那一帧闪白、溅火星，同时浮出手写体的英文大片名。
 
@@ -229,7 +234,7 @@ semantic_shots: true  # 混剪画面跟着解说内容走（第一次运行会�
 ## 五、常见问题
 
 - **预告片下载失败**：先运行 `python -m pip install -U yt-dlp` 更新下载工具（YouTube 经常改版）。还不行的话，就自己下载视频，用 `trailer_file` 指定本地文件。
-- **某个镜头里有字幕或片名字卡**：用 `exclude` 把那几秒排除掉。
+- **某个镜头里有字幕或片名字卡**：程序会自动跳过字卡、自动裁掉硬字幕；漏掉的用 `exclude` 把那几秒排除掉。
 - **字幕高亮和声音对不齐**：ElevenLabs 会返回每个字的精确时间，字幕本来就是对齐的。如果用的是 Kokoro，可以安装 `faster-whisper` 改善对齐。
 - **原声台词找不到**：确认那句台词真的出现在预告片里（不是正片），可以用 `trailer_url` 换一个更长的预告片。
 - **ElevenLabs 报错 401 / 402**：401 是 key 填错了；402 是本月字符额度用完了。
