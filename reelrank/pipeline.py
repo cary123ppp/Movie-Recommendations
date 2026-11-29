@@ -421,7 +421,9 @@ def write_env(path, g, sr=1000):
     sf.write(str(path), g, sr, subtype="FLOAT")
 
 
-VO_FX = "highpass=f=85,acompressor=threshold=-20dB:ratio=3.5:attack=4:release=90:makeup=3,equalizer=f=3200:t=q:w=1.2:g=3,equalizer=f=250:t=q:w=1:g=-2"
+VO_FX = ("highpass=f=70,equalizer=f=110:t=q:w=1:g=3.5,equalizer=f=300:t=q:w=1:g=-2.5,equalizer=f=3000:t=q:w=1.2:g=4,"
+         "equalizer=f=8000:t=q:w=1:g=2,acompressor=threshold=-24dB:ratio=4.5:attack=3:release=70:makeup=4,"
+         "asoftclip=type=tanh:threshold=0.9")       # chest, presence, punch: a narrator that cuts through the music
 
 
 def mix_audio(tl, work, sources, stem, vo, track=None, offset=0.0):

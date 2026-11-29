@@ -51,7 +51,8 @@ def elevenlabs(text, out_wav, vcfg):
     vid = vcfg.get("elevenlabs_voice_id") or "nPczCjzI2devNBz1zQrb"      # "Brian" (deep US narrator) if none set
     body = json.dumps(dict(text=text, model_id=vcfg.get("elevenlabs_model") or "eleven_multilingual_v2",
                            voice_settings=dict(stability=float(vcfg.get("stability", 0.45)), similarity_boost=0.8,
-                                               style=float(vcfg.get("style", 0.25)), use_speaker_boost=True))).encode()
+                                               style=float(vcfg.get("style", 0.25)), use_speaker_boost=True,
+                                               speed=float(vcfg.get("speed", 1.0))))).encode()
     req = urllib.request.Request(f"https://api.elevenlabs.io/v1/text-to-speech/{vid}/with-timestamps",
                                  data=body, headers={"xi-api-key": vcfg["elevenlabs_key"], "Content-Type": "application/json"})
     try:
@@ -104,7 +105,7 @@ def synth_all(items, cfg, work):
     work = Path(work); work.mkdir(parents=True, exist_ok=True)
     vcfg = cfg["voice"]; models = Path(cfg["cache_dir"]) / "models"
     sig = json.dumps([vcfg.get("engine"), vcfg.get("kokoro_voice"), vcfg.get("kokoro_speed"), vcfg.get("elevenlabs_voice_id"),
-                      vcfg.get("elevenlabs_model"), vcfg.get("stability"), vcfg.get("style")])
+                      vcfg.get("elevenlabs_model"), vcfg.get("stability"), vcfg.get("style"), vcfg.get("speed")])
     meta_f = work / "vo.json"; meta = json.loads(meta_f.read_text(encoding="utf-8")) if meta_f.exists() else {}
     for key, text in items:
         wav = work / f"vo_{key}.wav"

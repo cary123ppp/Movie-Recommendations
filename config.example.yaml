@@ -19,6 +19,7 @@ voice:
   elevenlabs_model: eleven_multilingual_v2      # best quality; eleven_turbo_v2_5 is cheaper
   stability: 0.45     # lower = more expressive, higher = steadier
   style: 0.25         # 0-1, how dramatic the delivery is
+  speed: 1.0          # 0.7-1.2, ElevenLabs speaking speed
   kokoro_voice: am_michael
   kokoro_speed: 1.08
 
