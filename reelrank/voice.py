@@ -48,11 +48,11 @@ def kokoro(text, out_wav, vcfg, models_dir):
 
 def elevenlabs(text, out_wav, vcfg):
     import urllib.error
-    vid = vcfg.get("elevenlabs_voice_id") or "nPczCjzI2devNBz1zQrb"      # "Brian" (deep US narrator) if none set
+    vid = vcfg.get("elevenlabs_voice_id") or "JJCR1UICgHnHljtvu5uF"      # "Don - Movie Trailer Narrator" if none set
     body = json.dumps(dict(text=text, model_id=vcfg.get("elevenlabs_model") or "eleven_multilingual_v2",
                            voice_settings=dict(stability=float(vcfg.get("stability", 0.45)), similarity_boost=0.8,
                                                style=float(vcfg.get("style", 0.25)), use_speaker_boost=True,
-                                               speed=float(vcfg.get("speed", 1.0))))).encode()
+                                               speed=float(vcfg.get("speed", 1.1))))).encode()
     req = urllib.request.Request(f"https://api.elevenlabs.io/v1/text-to-speech/{vid}/with-timestamps",
                                  data=body, headers={"xi-api-key": vcfg["elevenlabs_key"], "Content-Type": "application/json"})
     try:

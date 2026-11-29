@@ -81,7 +81,7 @@ python -m pip install -r requirements.txt
 `config.yaml` 已经写在 `.gitignore` 里，**不会被上传到 GitHub**。
 
 **配音设置：**
-- 默认声音是 ElevenLabs 的 "Brian"，一个低沉的美式男声，适合电影解说。想换声音的话，在 ElevenLabs 的 Voices 页面选一个，复制它的 Voice ID，填到 `elevenlabs_voice_id`。
+- 默认声音是 ElevenLabs 声音库里的 "Don – Movie Trailer Narrator"，语速 1.10 倍，有力量、又不拖沓。想换声音的话，在 ElevenLabs 的 Voices 页面选一个，复制它的 Voice ID，填到 `elevenlabs_voice_id`。
 - `stability` 越低，语气越有起伏；`style` 越高，越有戏剧感。
 - 一期视频大约消耗 1,000～1,500 个字符。改了某段文案后，只有那一段会重新配音，不会重复扣字符。
 - 不想用付费配音的话，把 `engine` 改成 `kokoro`，就会用免费的离线声音（第一次用时自动下载约 300MB 的模型）。
