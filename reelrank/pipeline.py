@@ -6,7 +6,7 @@ import numpy as np
 from .core import FPS, run
 from . import movies, trailer, voice, render, dialogue, semantic, music, beats
 
-VO_IN = 0.25        # narration starts right on the hero shot
+VO_IN = 0.9         # each film opens on its own sound for a beat before the narration comes in
 HERO = 2.0          # hold on the film's hero shot while the title package plays
 HOOK_CUT = 0.6      # hook montage: one trailer shot per cut
 SPEED_FIRST, SPEED_LAST = 1.15, 0.8   # cut-length multiplier: first film -> #1 (the countdown speeds up)
@@ -214,7 +214,7 @@ class Picker:
         self.cbad = np.r_[0, np.cumsum(bad)]
         self.cuts = np.where(p["cut"])[0] / r
         d = p["diff"]; self.cm = np.r_[0, np.cumsum(d)]; self.mmu, self.msd = float(d.mean()), float(d.std() + 1e-6)
-        ld = p["loud"]; self.cl = np.r_[0, np.cumsum(ld)]; self.lmu, self.lsd = float(ld.mean()), float(ld.std() + 1e-6)
+        ld = p.get("impact", p["loud"]); self.cl = np.r_[0, np.cumsum(ld)]; self.lmu, self.lsd = float(ld.mean()), float(ld.std() + 1e-6)
         lu = p["luma"]; self.clu = np.r_[0, np.cumsum(lu)]
         bounds = [0.0] + list(self.cuts) + [dur]; st = set()
         for a, b in zip(bounds[:-1], bounds[1:]):
@@ -259,7 +259,7 @@ class Picker:
                 m, nc = st["motion"], len(inner)
                 if mode == "action": sc = m + 0.25 * min(nc, 3)
                 elif mode == "loud": sc = 1.4 * st["loud"] + 0.4 * m - 0.2 * nc
-                elif mode == "hero": sc = 0.5 * m - 0.8 * nc - abs(st["luma"] - 110) / 50
+                elif mode == "hero": sc = 0.5 * m - 0.8 * nc - abs(st["luma"] - 110) / 50 + 0.6 * st["loud"]
                 elif mode in ("tension", "emotion"): sc = -0.35 * abs(m) - 0.5 * nc
                 else: sc = 0.3 * m
                 sc -= st["bad"] * 0.5
@@ -430,9 +430,11 @@ def make_sfx(work):
 
 # mix levels (linear gain). Film sound and music are always there; they dip under the narration.
 STEM_LUFS = -18.0                          # each trailer's sound is levelled to this before mixing
-STEM_OPEN, STEM_UNDER_VO = 1.4, 0.42        # trailer sound: loud in gaps and breaks, about -10 dB below that under narration
-MUSIC_OPEN, MUSIC_UNDER_VO, MUSIC_UNDER_LINE, MUSIC_UNDER_BREAK = 0.85, 0.5, 0.3, 0.45
-STEM_PEAK = "acompressor=threshold=-14dB:ratio=3:attack=8:release=200"   # only the biggest explosions get tamed
+STEM_OPEN, STEM_BREAK = 1.4, 1.8             # trailer sound in gaps / in the breaks where the narration stops
+STEM_MID_UNDER_VO = 0.2                      # under narration only the voice band (220 Hz - 4.5 kHz) of the film ducks (-17 dB) ...
+STEM_ENDS_UNDER_VO = 1.0                     # ... the boom and the crack stay (-3 dB): the film keeps thundering under the voice
+XOVER = (220, 4500)
+MUSIC_OPEN, MUSIC_UNDER_VO, MUSIC_UNDER_LINE, MUSIC_UNDER_BREAK = 0.85, 0.5, 0.3, 0.22
 RAMP = 0.12
 
 
@@ -466,7 +468,7 @@ def envelope(total, spans_levels, base, sr=1000):
     for (a, b), lvl in spans_levels:
         a, b = a - 0.06, b + 0.10
         k = np.clip(np.minimum((t - (a - RAMP)) / RAMP, ((b + RAMP) - t) / RAMP), 0, 1)
-        g = np.minimum(g, base - (base - lvl) * k)
+        g = np.minimum(g, base - (base - lvl) * k) if lvl <= base else np.maximum(g, base + (lvl - base) * k)
     return g
 
 
@@ -504,14 +506,19 @@ def mix_audio(tl, work, sources, stem, vo, track=None, offset=0.0):
                 add(clip, s["start"] + b["at"], 1.1, voices)
     fl.append("".join(f"[{l}]" for l in voices) + f"amix=inputs={len(voices)}:normalize=0,apad=whole_dur={tot}[vo]")
     si = inp("-i", str(stem))
-    narr, olines = speech_spans(tl, vo)
-    write_env(w / "env_stem.wav", envelope(tot, [(x, STEM_UNDER_VO) for x in narr], STEM_OPEN))
+    narr, olines = speech_spans(tl, vo); brk = break_spans(tl)
+    write_env(w / "env_mid.wav", envelope(tot, [(x, STEM_MID_UNDER_VO) for x in narr] + [(x, STEM_BREAK) for x in brk], STEM_OPEN))
+    write_env(w / "env_ends.wav", envelope(tot, [(x, STEM_ENDS_UNDER_VO) for x in narr] + [(x, STEM_BREAK) for x in brk], STEM_OPEN))
     write_env(w / "env_music.wav", envelope(tot, [(x, MUSIC_UNDER_VO) for x in narr] + [(x, MUSIC_UNDER_LINE) for x in olines] +
-                                                 [(x, MUSIC_UNDER_BREAK) for x in break_spans(tl)], MUSIC_OPEN))
-    ei = inp("-i", str(w / "env_stem.wav")); em = inp("-i", str(w / "env_music.wav"))
-    fl.append(f"[{ei}]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,apad=whole_dur={tot}[es];"
-              f"[{em}]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,apad=whole_dur={tot}[em]")
-    fl.append(f"[{si}]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,apad=whole_dur={tot},{STEM_PEAK},volume=0.8[st0];[st0][es]amultiply[stem]")
+                                                 [(x, MUSIC_UNDER_BREAK) for x in brk], MUSIC_OPEN))
+    e1 = inp("-i", str(w / "env_mid.wav")); e2 = inp("-i", str(w / "env_ends.wav")); em = inp("-i", str(w / "env_music.wav"))
+    fmt = f"aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,apad=whole_dur={tot}"
+    fl.append(f"[{e1}]{fmt}[e1];[{e2}]{fmt}[e2];[{em}]{fmt}[em]")
+    lo, hi = XOVER      # split the film sound in three bands; mid = full - low - high, so the bands always add back to the original
+    fl.append(f"[{si}]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,apad=whole_dur={tot},volume=0.8,asplit=3[s1][s2][s3];"
+              f"[s1]lowpass=f={lo},lowpass=f={lo},asplit=2[lo1][lo2];[s2]highpass=f={hi},highpass=f={hi},asplit=2[hi1][hi2];"
+              f"[lo1]volume=-1[nl];[hi1]volume=-1[nh];[s3][nl][nh]amix=inputs=3:normalize=0[mid];[lo2][hi2]amix=inputs=2:normalize=0[ends];"
+              f"[mid][e1]amultiply[mid2];[ends][e2]amultiply[ends2];[mid2][ends2]amix=inputs=2:normalize=0[stem]")
     parts = [f"[{l}]" for l in sfx] + ["[vo]", "[stem]"]
     if track:
         a = inp("-ss", f"{offset:.3f}", "-i", str(track)); b = inp("-stream_loop", "-1", "-i", str(track))
@@ -522,13 +529,24 @@ def mix_audio(tl, work, sources, stem, vo, track=None, offset=0.0):
         d = inp("-stream_loop", "-1", "-i", str(w / "drone.wav"))
         fl.append(f"[{d}]atrim=0:{tot},aformat=sample_fmts=fltp:channel_layouts=stereo,volume=0.3[dr];[dr][em]amultiply[music]")
     parts.append("[music]")
-    fl.append("".join(parts) + f"amix=inputs={len(parts)}:normalize=0,alimiter=limit=0.95,asplit=2[mh][mv]")
-    fl.append("[mh]loudnorm=I=-14:TP=-1.5:LRA=9,aresample=48000[oh]")
-    fl.append("[mv]acompressor=threshold=-16dB:ratio=3:attack=10:release=150:makeup=2,loudnorm=I=-10:TP=-1:LRA=6,aresample=48000[ov]")
+    fl.append("".join(parts) + f"amix=inputs={len(parts)}:normalize=0[pre]")
+    pre = w / "premix.wav"
+    run(["ffmpeg", "-v", "error", "-y", *ins, "-filter_complex", ";".join(fl), "-map", "[pre]", "-t", str(tot), "-c:a", "pcm_f32le", str(pre)])
     oh, ov = w / "mix_h.wav", w / "mix_v.wav"
-    run(["ffmpeg", "-v", "error", "-y", *ins, "-filter_complex", ";".join(fl), "-map", "[oh]", "-t", str(tot), "-c:a", "pcm_s16le", str(oh),
-         "-map", "[ov]", "-t", str(tot), "-c:a", "pcm_s16le", str(ov)])
+    master(pre, oh, -14.0, -1.5)                                                            # YouTube
+    master(pre, ov, -10.0, -1.0, "acompressor=threshold=-18dB:ratio=2.5:attack=15:release=200:makeup=1,")   # TikTok: louder, a bit denser
     return {"h": oh, "v": ov}
+
+
+def master(src, out, target, tp, pre_fx=""):
+    """Measure, set the gain, then a brick-wall limiter: hits around the target loudness without flattening the explosions."""
+    lim = f"alimiter=limit={10 ** ((tp - 0.6) / 20):.4f}:attack=2:release=80:level=disabled:latency=1"
+    gain = target - trailer.loudness(src, 0, 100000)
+    for _ in range(3):
+        run(["ffmpeg", "-v", "error", "-y", "-i", str(src), "-af", f"{pre_fx}volume={gain:.2f}dB,{lim}", "-ar", "48000", "-c:a", "pcm_s16le", str(out)])
+        got = trailer.loudness(out, 0, 100000)
+        if abs(got - target) < 0.3: break
+        gain += target - got
 
 
 # ---------------------------------------------------------------- main entry

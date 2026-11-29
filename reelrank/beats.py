@@ -9,7 +9,7 @@ from . import llm
 
 RUN = {"action": 1.7, "info": 2.4, "tension": 3.0, "emotion": 3.4}   # seconds per continuous trailer stretch (keeps its own cuts)
 CUT = RUN
-PAUSE = 1.8          # seconds of film-only sound when the narration stops
+PAUSE = 2.4          # seconds of film-only sound when the narration stops
 
 SYS = """You are the editor of a fast movie-ranking video. For each narration sentence decide how the picture should be cut
 and where the narration should pause so the film's own sound (explosions, gunfire, music) can hit on its own.
@@ -63,5 +63,8 @@ def annotate(cfg, ep, sentences_of, cache_dir):
         pauses = [p for p in pauses if 1 <= p < len(sents)]
         if not pauses and not f.get("_orig") and len(sents) >= 4:
             pauses = heuristic(sents)[1] or [len(sents) // 2 + 1]           # every film gets at least one moment of pure film sound
+        if len(pauses) == 1 and len(sents) >= 7 and not f.get("_orig"):           # long narration: a second breath
+            k = pauses[0]; cand = [i for i in range(2, len(sents)) if abs(i - k) >= 3]
+            if cand: pauses = sorted(pauses + [min(cand, key=lambda i: abs(i - (len(sents) * 2) // 3))])
         f["_moods"], f["_pauses"] = moods, pauses
     cache.parent.mkdir(parents=True, exist_ok=True); cache.write_text(json.dumps(memo, ensure_ascii=False, indent=1), encoding="utf-8")

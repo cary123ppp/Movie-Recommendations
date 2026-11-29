@@ -67,13 +67,20 @@ def profile(path, crop=None, rate=6):
     static = np.convolve(diff < 1.2, np.ones(3), "same") >= 3
     bad = (luma < 20) | (dark > 0.8) | (std < 11) | (static & (std < 24))          # black, fades, flat cards with text
     bad = np.convolve(bad, np.ones(3), "same") > 0                                      # and the frame on each side
-    sr = 4800; hop = sr // rate
+    sr = 16000; hop = sr // rate
     a = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-vn", "-ac", "1", "-ar", str(sr), "-f", "f32le", "-"], capture_output=True).stdout
     x = np.frombuffer(a, np.float32)
-    loud = np.full(n, -60.0, np.float32)
+    loud = np.full(n, -60.0, np.float32); impact = np.zeros(n, np.float32)
     if len(x) > hop:
-        m = min(n, len(x) // hop); r = np.sqrt((x[:m * hop].reshape(m, hop) ** 2).mean(1)); loud[:m] = 20 * np.log10(r + 1e-5)
-    return dict(rate=rate, shots=_shots(luma, dark, diff, cuts, rate), luma=luma, diff=diff, bad=bad, cut=cut, loud=loud, subs=hardsubs(path, crop))
+        m = min(n, len(x) // hop); fr_a = x[:m * hop].reshape(m, hop)
+        r = np.sqrt((fr_a ** 2).mean(1)); loud[:m] = 20 * np.log10(r + 1e-5)
+        mag = np.abs(np.fft.rfft(fr_a * np.hanning(hop), axis=1)); lg = np.log1p(mag * 10)
+        flux = np.r_[0, np.maximum(0, np.diff(lg, axis=0)).sum(1)]                 # transients: gunshots, hits, debris
+        low = 20 * np.log10(mag[:, 1:int(150 * hop / sr) + 1].mean(1) + 1e-5)    # the boom of explosions
+        z = lambda v: (v - v.mean()) / (v.std() + 1e-6)
+        impact[:m] = z(flux) + 0.6 * z(low) + 0.4 * z(loud[:m])
+    return dict(rate=rate, shots=_shots(luma, dark, diff, cuts, rate), luma=luma, diff=diff, bad=bad, cut=cut, loud=loud, impact=impact,
+                subs=hardsubs(path, crop))
 
 
 def hardsubs(path, crop=None):
