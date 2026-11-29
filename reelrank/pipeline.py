@@ -170,6 +170,24 @@ def voice_items(ep):
 
 
 # ---------------------------------------------------------------- timeline
+BREAK_TARGET = {"action": 2.0, "info": 2.2, "tension": 2.8, "emotion": 3.0}
+
+
+def plan_breaks(ep, sources, cfg):
+    """Pick the film moment for every narration break first, so each break lasts as long as its moment needs."""
+    for f in ep["films"]:
+        f["_breaks"] = {}
+        if not f.get("_pauses"): continue
+        src = sources[f["key"]]; same = src["dlg"] is src
+        avoid = [(o["at"][0] - 0.5, o["at"][1] + 0.5) for o in f["_orig"]] if same else []
+        pk = Picker(src, cfg, avoid); moods = f.get("_moods") or []
+        for k in f["_pauses"]:
+            mood = moods[k - 1] if 0 < k <= len(moods) else "action"
+            target = BREAK_TARGET.get(mood, 2.2) + (0.5 if f["rank"] == 1 else 0)
+            f["_breaks"][k] = pk.pick_break(target)
+        print(f"  #{f['rank']} film-sound break: " + ", ".join(f"after sentence {k} -> {L:.1f}s" for k, (t, L) in f["_breaks"].items()))
+
+
 def build_timeline(ep, vo):
     secs, t = [], 0.0
     def add(**k):
@@ -186,7 +204,8 @@ def build_timeline(ep, vo):
         for k, end_sent in f["_parts"]:
             blocks.append(dict(type="vo", key=k, at=round(x, 3), dur=vo[k]["dur"])); x += vo[k]["dur"]
             if end_sent in f.get("_pauses", []) and end_sent not in origs:          # narration stops, the film sound plays alone
-                blocks.append(dict(type="brk", at=round(x + 0.05, 3), dur=beats.PAUSE)); x += beats.PAUSE + 0.15
+                L = (f.get("_breaks") or {}).get(end_sent, (None, beats.PAUSE))[1]
+                blocks.append(dict(type="brk", at=round(x + 0.05, 3), dur=L, sent=end_sent)); x += L + 0.15
             for o in origs.get(end_sent, []):
                 x = max(x + 0.1, HERO + 0.4); d = (o["at"][1] - o["at"][0]) + 2 * PAD
                 blocks.append(dict(type="orig", film=f["key"], at=round(x, 3), dur=round(d, 3), t0=o["at"][0] - PAD, quote=o.get("caption") or o["quote"])); x += d + 0.12
@@ -278,6 +297,34 @@ class Picker:
         self.used.append((best, best + L)); self.last = best + L
         return best
 
+    def pick_break(self, target, lo=1.4, hi=3.6):
+        """The film moment for a narration break, and its length: the strongest sound event that ends naturally
+        (on one of the trailer's own cuts, or as the sound dies away). Returns (start, length)."""
+        imp = self.src["prof"].get("impact", self.src["prof"]["loud"]); r = self.r
+        best, best_s = None, -1e9
+        for L in np.arange(lo, hi + 0.001, 0.1):
+            for t in self.starts:
+                if t + L > self.hi: continue
+                inner = self.cuts[(self.cuts > t + 0.02) & (self.cuts < t + L - 0.02)]
+                if len(inner) and (inner[0] - t < self.SLIVER or t + L - inner[-1] < self.SLIVER): continue
+                st = self.stat(t, L)
+                if st["bad"]: continue
+                i0, i1 = self._i(t), max(self._i(t) + 2, self._i(t + L))
+                w = imp[i0:i1]
+                if len(w) < 3: continue
+                pk = int(np.argmax(w)); tail = w[-max(1, int(0.3 * r)):].mean()
+                sc = 1.4 * st["loud"] + 0.3 * st["motion"] - 0.3 * abs(L - target) - 0.15 * len(inner)
+                if np.any(np.abs(self.cuts - (t + L)) < 0.09): sc += 0.8            # ends on the trailer's own cut
+                elif w[pk] - tail > 1.5: sc += 0.6                                   # or as the sound dies away
+                if pk < 0.7 * len(w): sc += 0.3                                      # the hit lands early enough to breathe
+                for a, b in self.used:
+                    ov = max(0.0, min(b, t + L) - max(a, t))
+                    if ov > 0: sc -= 4 * ov / L + 1
+                if sc > best_s: best, best_s = (float(t), round(float(L), 2)), sc
+        if best is None: best = (self.pick(target, "loud"), target)
+        else: self.used.append((best[0], best[0] + best[1]))
+        return best
+
     def hero(self):
         if self.src.get("hero_at") is not None: return float(self.src["hero_at"])
         if self._hero is None: self._hero = self.pick(HERO + 0.1, "hero")
@@ -330,6 +377,7 @@ def build_jobs(ep, tl, vo, sources, cfg, beat_times):
             f = films[k]; same = sources[k]["dlg"] is sources[k]
             avoid = [(o["at"][0] - 0.5, o["at"][1] + 0.5) for o in f["_orig"]] if same else []
             if same and ep.get("_cold") and ep["_cold"]["film"] == k: avoid.append((ep["_cold"]["at"][0] - 0.5, ep["_cold"]["at"][1] + 0.5))
+            avoid += [(t, t + L) for t, L in (f.get("_breaks") or {}).values()]          # the break moments stay unique
             pickers[k] = Picker(sources[k], cfg, avoid)
         return pickers[k]
     def frames(sec, a, b): return round((sec["start"] + b) * FPS) - round((sec["start"] + a) * FPS)
@@ -367,7 +415,8 @@ def build_jobs(ep, tl, vo, sources, cfg, beat_times):
         art = None; art_lo = render.CTA_AT + render.CTA_LEN + 0.2 if f.get("cta") else render.PKG + 0.6
         for kind, a, b, info, text in segs:
             if kind == "orig": add(sec, "mont", src["dlg"], info["t0"], a, b, audio=False); continue
-            t = pk.pick(b - a + 0.05, "loud" if kind == "brk" else info, text)
+            planned = (f.get("_breaks") or {}).get(info.get("sent")) if kind == "brk" else None
+            t = planned[0] if planned else pk.pick(b - a + 0.05, "loud" if kind == "brk" else info, text)
             add(sec, "mont", src, t, a, b)
             if kind == "m" and art_lo <= a <= sec["dur"] - ART_LEN - 0.3:
                 st = pk.stat(t, min(1.0, b - a)); score = st["motion"] + st["luma"] / 60 + (1 if info == "action" else 0)
@@ -572,6 +621,7 @@ def build(ep, cfg, formats=("h", "v"), preview=False):
     beats.annotate(cfg, ep, sentences, cfg["cache_dir"])
     for f in ep["films"]:
         if f["_pauses"]: print(f"  #{f['rank']} dramatic pause after sentence {', '.join(map(str, f['_pauses']))}")
+    plan_breaks(ep, sources, cfg)
     print("> voice-over"); vo = voice.synth_all(voice_items(ep), cfg, work)
     tl = build_timeline(ep, vo)
     track, offset, beat_times = choose_music(ep, cfg, tl)
