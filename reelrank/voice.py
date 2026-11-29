@@ -53,7 +53,7 @@ def kokoro(text, out_wav, vcfg, models_dir):
 def elevenlabs(text, out_wav, vcfg):
     import urllib.error
     vid = vcfg.get("elevenlabs_voice_id") or "k7UWtAf3INdUFD3oosvR"      # "铁嗓旁白" (ReelRank narrator) if none set
-    body = json.dumps(dict(text=text, model_id=vcfg.get("elevenlabs_model") or "eleven_multilingual_v2",
+    body = json.dumps(dict(text=text, model_id=MODEL,
                            voice_settings=dict(stability=float(vcfg.get("stability", 0.6)), similarity_boost=float(vcfg.get("similarity", 0.7)),
                                                style=float(vcfg.get("style", 0.15)), use_speaker_boost=bool(vcfg.get("speaker_boost", False)),
                                                speed=float(vcfg.get("speed", 1.05))))).encode()
@@ -118,6 +118,8 @@ def refine_with_whisper(wav, words):
     return out
 
 
+MODEL = "eleven_v4"          # the only ElevenLabs model this project uses (best pronunciation in every language we tested)
+V4_PACE = {"zh": (0.28, 0.15, 1.12), "en": (0.28, 0.14, 1.15), "es": (0.28, 0.14, 1.15)}   # max_pause, max_comma, tempo
 SENT_END = "。！？.!?…"
 SOFT_END = "，、；：,;:—"
 
@@ -181,7 +183,15 @@ def tighten(wav, words, max_pause=None, max_comma=None, tempo=1.0):
 def synth_all(items, cfg, work):
     """items: list of (key, text). Returns {key: {dur, words}}; only changed text is re-voiced."""
     work = Path(work); work.mkdir(parents=True, exist_ok=True)
-    vcfg = cfg["voice"]; models = Path(cfg["cache_dir"]) / "models"
+    vcfg = dict(cfg["voice"]); models = Path(cfg["cache_dir"]) / "models"
+    if vcfg.get("engine") == "elevenlabs":
+        asked = vcfg.get("elevenlabs_model")
+        if asked and asked != MODEL: print(f"> voice: elevenlabs_model '{asked}' ignored -- this project always uses {MODEL}")
+        vcfg["elevenlabs_model"] = MODEL
+        if items and not any(k in vcfg for k in ("max_pause", "max_comma", "tempo")):      # v4 pauses a lot; keep a recap pace
+            from . import voiceqa
+            vcfg["max_pause"], vcfg["max_comma"], vcfg["tempo"] = V4_PACE.get(voiceqa.language(" ".join(t for _, t in items), cfg), V4_PACE["en"])
+        cfg = dict(cfg, voice=vcfg)
     sig = json.dumps([vcfg.get("engine"), vcfg.get("kokoro_voice"), vcfg.get("kokoro_speed"), vcfg.get("elevenlabs_voice_id"),
                       vcfg.get("elevenlabs_model"), vcfg.get("stability"), vcfg.get("style"), vcfg.get("speed"),
                       vcfg.get("similarity"), vcfg.get("speaker_boost"), vcfg.get("max_pause"), vcfg.get("max_comma"), vcfg.get("tempo")])

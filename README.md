@@ -301,4 +301,4 @@ voice:
 
 每一段配音生成后，程序会用语音识别把它听写回文字，和文案逐字对比（有 ElevenLabs key 时用 ElevenLabs 的识别，否则用本地 Whisper）。对不上的地方超过阈值（中文 3%，英文、西班牙语 5%，数字的读法不算）就自动重新生成，最多重来 2 次，留最好的一版。最后在 `cache/work/<节目名>/voice_check.md` 写一份中文报告：每段「应该说什么 / 听到了什么 / 哪里对不上 / 哪里在句子中间停顿」。控制台最后会打印一行 `voice check: 18/18 takes match the script`。
 
-中文建议用 `elevenlabs_model: eleven_v4`（v3 也可以）：同一个声音用 multilingual v2 会把「猎人」读成「戏人」，v3/v4 读得准。v4 比 v3 快，句间停顿仍偏长，配合 `max_pause` / `max_comma` / `tempo` 收紧。英文用 multilingual v2 读得准、节奏更快；v4 也准，但停顿多、慢不少。
+项目固定只用 ElevenLabs 的 **v4 模型**（`eleven_v4`），配置里写别的模型会被忽略。v4 在中文和英文上读音都最准（multilingual v2 会把「猎人」读成「戏人」）。v4 停顿偏长，程序默认会收紧：英文、西班牙语 `max_pause 0.28 / max_comma 0.14 / tempo 1.15`，中文 `0.28 / 0.15 / 1.12`；在 `voice` 里写这几项可以覆盖。

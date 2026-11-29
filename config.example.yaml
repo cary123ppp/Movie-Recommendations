@@ -16,19 +16,19 @@ voice:
   engine: elevenlabs  # elevenlabs (natural, paid) | kokoro (free, offline, a bit robotic)
   elevenlabs_key: ""
   elevenlabs_voice_id: "k7UWtAf3INdUFD3oosvR"   # "铁嗓旁白": fast, punchy recap narrator chosen for ReelRank
-  elevenlabs_model: eleven_multilingual_v2
+  # model: always eleven_v4 (fixed in the code; other values are ignored)
   stability: 0.6       # higher = steadier, less vocal fry at sentence ends
   similarity: 0.7      # lower = less of the source voice's rough texture
   style: 0.15          # 0-1, how dramatic; higher also exaggerates fry
   speaker_boost: false
   speed: 1.05          # 0.7-1.2; this voice lands at about 3.3 words per second (short-video recap pace)
-  # max_pause: 0.26    # optional: cap the silence after a sentence (seconds)
-  # max_comma: 0.13    # optional: cap the silence after a comma
-  # tempo: 1.08        # optional: speed up after synthesis without changing pitch
+  # pace (defaults for v4: English/Spanish 0.28 / 0.14 / 1.15, Chinese 0.28 / 0.15 / 1.12)
+  # max_pause: 0.28    # cap the silence after a sentence (seconds)
+  # max_comma: 0.14    # cap the silence after a comma
+  # tempo: 1.15        # speed up after synthesis without changing pitch
   qa: true             # transcribe every take and compare with the script; redo takes that are heard differently
   qa_retries: 2
   # language: en       # en / es / zh; detected from the script when left out
-  # elevenlabs_model: eleven_v4   # best for Chinese (multilingual_v2 misreads some characters); for English v2 is faster
   kokoro_voice: am_michael
   kokoro_speed: 1.08
 
