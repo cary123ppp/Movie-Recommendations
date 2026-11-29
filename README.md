@@ -271,3 +271,16 @@ assets/fonts/   字体（Cinzel、Limelight、Montserrat，均为 SIL 开源字�
 scripts/        自由格式文案（.txt）
 episodes/       剪辑计划（.yaml）
 ```
+
+## 中文配音版
+
+文案写中文就行，程序会自动识别：按中文标点断句，字幕一次显示一句半句（最多 14 个字），当前读到的字标金色。画面上的花字（片名卡、标语、排名清单）照样用英文，写在 `title`、`tagline`、`hook`、`outro` 里。
+
+- **配音：** 用同一个 ElevenLabs 音色就能说中文。想单独给中文版换音色或语速，在节目文件里加
+  ```yaml
+  voice:
+    elevenlabs_voice_id: "<音色 ID>"
+    speed: 1.12
+  ```
+- **字体：** Windows 自动用微软雅黑粗体。想换字体，在节目文件里加 `cjk_font: C:/Windows/Fonts/你的字体.ttf`。
+- **原声台词的中文字幕：** 在 `originals` 里加 `caption`，例如 `{quote: "Welcome to Benghazi.", caption: "欢迎来到班加西", after_sentence: 2}`。

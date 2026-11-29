@@ -21,9 +21,23 @@ LAY = {
 S = {}
 
 
+CJK = re.compile(r"[\u3400-\u9fff\uf900-\ufaff]")
+CJK_FONTS = ["C:/Windows/Fonts/msyhbd.ttc", "C:/Windows/Fonts/msyh.ttc", "C:/Windows/Fonts/simhei.ttf",
+             "/System/Library/Fonts/PingFang.ttc", "/usr/share/fonts/opentype/noto/NotoSansCJK-Black.ttc#2",
+             "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc#2"]          # "#n" = face index inside a .ttc
+
+
+def cjk_font(pref=None):
+    from pathlib import Path as _P
+    for c in ([pref] if pref else []) + CJK_FONTS:
+        if c and _P(c.split("#")[0]).exists(): return c
+    raise SystemExit("Chinese captions need a Chinese font: set cjk_font: <path to .ttf/.ttc> in the episode file")
+
+
 @functools.lru_cache(None)
 def font(p, s, w=None):
-    f = ImageFont.truetype(p, int(s))
+    p, _, idx = str(p).partition("#")
+    f = ImageFont.truetype(p, int(s), index=int(idx or 0))
     if w:
         try: f.set_variation_by_axes([w])
         except Exception: pass
@@ -104,7 +118,7 @@ def split2(s):
 @functools.lru_cache(maxsize=2048)
 def cap_word(word, size, gold):
     """Caption word: heavy sans with a dark outline (readable on any footage)."""
-    f = font(MONT, size, 800); st = max(3, size // 14)
+    f = font(S["cjk"], size) if (S.get("cjk") and CJK.search(word)) else font(MONT, size, 800); st = max(3, size // 14)
     l, t, r, b = f.getbbox(word, stroke_width=st)
     im = Image.new("RGBA", (r - l + 4, b - t + 4), (0, 0, 0, 0))
     ImageDraw.Draw(im).text((2 - l, 2 - t), word, font=f, fill=(246, 200, 112, 255) if gold else (255, 255, 255, 255),
@@ -299,12 +313,19 @@ def cta(cv, f, lt):
 
 
 # ---------- captions ----------
+ZH_PUNCT = "，。！？、：；…—“”‘’《》（）"
+
+
 def _chunks(words, most=6):
     """Caption lines: a phrase at a time (up to `most` words), broken at punctuation, so the line stays put while it is read."""
+    zh = any(CJK.search(w[0]) for w in words)
+    if zh: most = 14                                    # Chinese: up to 14 characters a line, broken at punctuation
     out, cur = [], []
     for i, w in enumerate(words):
         cur.append(w); left = len(words) - i - 1
-        end = re.search(r"[.?!;:]$", w[0]) or (re.search(r",$", w[0]) and len(cur) >= 3) or len(cur) >= most
+        tok = w[0].strip()
+        if zh: end = re.search(r"[，。！？；：…,.!?;:]$", tok) and len(cur) >= 4 or re.search(r"[。！？]$", tok) or len(cur) >= most
+        else: end = re.search(r"[.?!;:]$", w[0]) or (re.search(r",$", w[0]) and len(cur) >= 3) or len(cur) >= most
         if end and 0 < left < 2 and not re.search(r"[.?!]$", w[0]): end = False          # don't strand one word
         if end: out.append(cur); cur = []
     if cur: out.append(cur)
@@ -321,15 +342,20 @@ def draw_caption(cv, t):
         p = ease((t - a) / 0.08)
         if kind == "quote":
             q = "“" + c.strip().strip('"').strip() + "”"
+            if CJK.search(q) and S.get("cjk"):
+                im = cap_word(q.strip("“”"), L["cap_size"] + 6, True); place(cv, im, S["W"] / 2, L["cap_y"] + (1 - p) * 8, "mm", 0.8 * p)
+                return
             size = fit(q, CINZEL, L["cap_size"] + 8, 700, 1, L["cap_max"])
             txt(cv, q, CINZEL, size, "white", S["W"] / 2, L["cap_y"] + (1 - p) * 8, w=700, track=1, alpha=p, shadow=0.95)
             return
-        words = [re.sub(r'^["\'“”]+|["\'“”]+$', "", w).upper() for w, _, _ in c]
+        zh = any(CJK.search(w) for w, _, _ in c)
+        if zh: words = [w.strip().translate({ord(x): None for x in ZH_PUNCT + ",.!?;:\"'"}) or " " for w, _, _ in c]
+        else: words = [re.sub(r'^["\'“”]+|["\'“”]+$', "", w).upper() for w, _, _ in c]
         size = L["cap_size"]
-        imgs = [cap_word(w, size, False) for w in words]; sp = size * 0.28
+        imgs = [cap_word(w, size, False) for w in words]; sp = (-0.10 if zh else 0.28) * size
         tot = sum(i.width for i in imgs) + sp * (len(imgs) - 1)
         if tot > L["cap_max"]:
-            size = int(size * L["cap_max"] / tot); imgs = [cap_word(w, size, False) for w in words]; sp = size * 0.28
+            size = int(size * L["cap_max"] / tot); imgs = [cap_word(w, size, False) for w in words]; sp = (-0.10 if zh else 0.28) * size
             tot = sum(i.width for i in imgs) + sp * (len(imgs) - 1)
         pop = 1 + 0.06 * (1 - p); x = S["W"] / 2 - tot * pop / 2
         for (w, ws, we), ww, im in zip(c, words, imgs):
@@ -444,6 +470,7 @@ def setup(fmt, tl, ep, metas, vo, brand):
     L = LAY[fmt]; S.clear()
     S.update(fmt=fmt, lay=L, W=L["W"], H=L["H"], tl=tl, ep=ep, metas=metas, brand=brand, rng=np.random.default_rng(11),
              films={f["key"]: f for f in ep["films"]})
+    S["cjk"] = cjk_font(ep.get("cjk_font")) if any(CJK.search(f.get("vo", "")) for f in ep["films"]) else None
     _init_embers()
     W, H = S["W"], S["H"]
     y, x = np.mgrid[0:H, 0:W]

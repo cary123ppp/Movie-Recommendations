@@ -22,15 +22,16 @@ right before the payoff). Never pause after the first sentence ("Number X") or t
 def heuristic(sentences):
     moods, pauses = [], []
     for i, s in enumerate(sentences):
-        w = s.lower(); n = len(s.split())
-        if re.search(r"\b(die|died|death|lost|sacrifice|home|cost|brother|mother|love|never came back|worth)\b", w): m = "emotion"
-        elif re.search(r"\b(wait|silence|sniper|watch|alone|dark|slowly|hunt)\b", w): m = "tension"
-        elif re.search(r"\d|\b(explod|fire|fight|battle|war|kill|attack|raid|chaos|surround|storm|guns?|bomb)\w*", w) or n <= 4: m = "action"
+        w = s.lower(); n = len(s.split()) if " " in s.strip() else len(s) // 3       # Chinese: ~3 characters per English word
+        if re.search(r"死|牺牲|回家|代价|兄弟|母亲|值得|\b(die|died|death|lost|sacrifice|home|cost|brother|mother|love|never came back|worth)\b", w): m = "emotion"
+        elif re.search(r"等待|寂静|沉默|狙击|潜伏|\b(wait|silence|sniper|watch|alone|dark|slowly|hunt)\b", w): m = "tension"
+        elif re.search(r"\d|[一二三四五六七八九十百千万]+[个名架人]|爆|炸|枪|战|杀|攻|围|冲|\b(explod|fire|fight|battle|war|kill|attack|raid|chaos|surround|storm|guns?|bomb)\w*", w) or n <= 4: m = "action"
         else: m = "info"
         moods.append(m)
     # one pause per film: after the first short punchline in the second half
     for i in range(len(sentences) // 2, len(sentences) - 1):
-        if len(sentences[i].split()) <= 5 and i >= 2: pauses.append(i + 1); break
+        n = len(sentences[i].split()) if " " in sentences[i].strip() else len(sentences[i]) // 3
+        if n <= 5 and i >= 2: pauses.append(i + 1); break
     return moods, pauses
 
 

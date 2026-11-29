@@ -43,7 +43,15 @@ def shape(fmt, kind, d, zin):
 
 
 def sentences(text):
-    return [s for s in re.split(r"(?<=[.?!])\s+", text.strip()) if s]
+    return voice._sentences(text)
+
+
+def _join(ws):
+    """Join caption/sentence tokens: no spaces between Chinese characters."""
+    out = ""
+    for w in ws:
+        out += w if (not out or voice.CJK.match(w[:1]) or voice.CJK.match(out[-1:])) else " " + w
+    return out
 
 
 # ---------------------------------------------------------------- films, trailers, dialogue
@@ -181,7 +189,7 @@ def build_timeline(ep, vo):
                 blocks.append(dict(type="brk", at=round(x + 0.05, 3), dur=beats.PAUSE)); x += beats.PAUSE + 0.15
             for o in origs.get(end_sent, []):
                 x = max(x + 0.1, HERO + 0.4); d = (o["at"][1] - o["at"][0]) + 2 * PAD
-                blocks.append(dict(type="orig", film=f["key"], at=round(x, 3), dur=round(d, 3), t0=o["at"][0] - PAD, quote=o["quote"])); x += d + 0.12
+                blocks.append(dict(type="orig", film=f["key"], at=round(x, 3), dur=round(d, 3), t0=o["at"][0] - PAD, quote=o.get("caption") or o["quote"])); x += d + 0.12
         add(kind="film", key=f["key"], dur=round(max(HERO + 3, x + 0.2), 3), blocks=blocks)
     la = round(max(2.6, vo["outro"]["dur"] + 0.4), 3)
     add(kind="outro", key="outro", dur=round(la + LIST, 3), list_at=la, blocks=[dict(type="vo", key="outro", at=0.15, dur=vo["outro"]["dur"])])
@@ -239,7 +247,7 @@ class Picker:
 
     def pick(self, L, mode="info", text=None, strict=True):
         """Start time of a clean L-second stretch. mode: action | info | tension | emotion | loud | hero."""
-        tem = semantic.text_embeddings([text])[0] if (text and self.emb is not None) else None
+        tem = semantic.text_embeddings([text])[0] if (text and self.emb is not None and not voice.CJK.search(text)) else None
         best, best_s = None, -1e9
         for level in ((0, True), (0, False), (99, False)):
             for t in self.starts:
@@ -284,8 +292,8 @@ def _spoken(sec, vo):
         for w, ws, we in vo[b["key"]]["words"]:
             if a is None: a = ws
             cur.append(w)
-            if re.search(r"[.?!]$", w): spans.append((b["at"] + a, b["at"] + we, " ".join(cur))); cur, a = [], None
-        if cur: spans.append((b["at"] + a, b["at"] + vo[b["key"]]["words"][-1][2], " ".join(cur)))
+            if re.search(r"[.?!。！？]$", w): spans.append((b["at"] + a, b["at"] + we, _join(cur))); cur, a = [], None
+        if cur: spans.append((b["at"] + a, b["at"] + vo[b["key"]]["words"][-1][2], _join(cur)))
     return spans
 
 
@@ -538,6 +546,7 @@ def choose_music(ep, cfg, tl):
 
 
 def build(ep, cfg, formats=("h", "v"), preview=False):
+    if ep.get("voice"): cfg = dict(cfg, voice={**cfg["voice"], **ep["voice"]})       # per-episode voice (e.g. a Chinese version)
     slug = ep["slug"]; work = Path(cfg["cache_dir"]) / "work" / slug; work.mkdir(parents=True, exist_ok=True)
     outdir = Path(cfg["output_dir"]); outdir.mkdir(parents=True, exist_ok=True)
     metas, sources = prepare_films(ep, cfg)

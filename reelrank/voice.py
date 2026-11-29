@@ -7,8 +7,12 @@ SR = 24000
 KOKORO_URL = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/"
 
 
+CJK = re.compile(r"[\u3400-\u9fff\uf900-\ufaff]")
+PUNCT = "，。！？、：；…—“”‘’《》（）,.!?;:\"'"
+
+
 def _sentences(t):
-    return [s for s in re.split(r"(?<=[.?!])\s+", t.strip()) if s]
+    return [s.strip() for s in re.split(r"(?<=[.?!])\s+|(?<=[。！？])", t.strip()) if s.strip()]
 
 
 def _spread(sentence, t0, dur):
@@ -72,6 +76,20 @@ def elevenlabs(text, out_wav, vcfg):
         if ch.isspace():
             if cur: words.append([cur, round(start, 3), round(end, 3)]); cur = ""
             continue
+        opening = ch in "《“‘（("
+        lone = cur and all(c in "《“‘（(" for c in cur)            # cur holds only opening marks so far
+        if CJK.match(ch):                                         # Chinese: every character is its own "word"
+            if cur and not lone: words.append([cur, round(start, 3), round(end, 3)]); cur = ""
+            if not cur: start = a
+            cur += ch; end = b; continue
+        if opening:                                               # 《 “ ( open the next word
+            if cur and not lone: words.append([cur, round(start, 3), round(end, 3)]); cur = ""
+            if not cur: start = a
+            cur += ch; continue
+        if ch in PUNCT and cur:                                   # closing punctuation rides on the word before it
+            cur += ch; end = b; continue
+        if cur and not lone and (CJK.match(cur[-1]) or cur[-1] in PUNCT):     # digits / Latin after Chinese start a new word
+            words.append([cur, round(start, 3), round(end, 3)]); cur = ""
         if not cur: start = a
         cur += ch; end = b
     if cur: words.append([cur, round(start, 3), round(end, 3)])
