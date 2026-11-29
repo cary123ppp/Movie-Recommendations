@@ -1,5 +1,7 @@
 """Command line.
 
+  python -m reelrank gather scripts/my_script.txt    download + index trailers, clips, stills -> materials/<slug>/ (see CODEX.md)
+  python -m reelrank storyboard episodes/x.yaml      numbered sentences per film + which shots each uses (checks the shot ids)
   python -m reelrank review scripts/my_script.txt    script check: suggestions in scripts/my_script.review.md
   python -m reelrank plan  scripts/my_script.txt     free-form script -> episodes/<slug>.yaml (edit plan, review it)
   python -m reelrank check episodes/x.yaml           look up films + trailers only
@@ -45,6 +47,25 @@ def plan(a, cfg):
     print("Open it, check the films, narration split and original-audio moments, then run build (or drag it onto make.bat).")
 
 
+def storyboard(a, cfg):
+    from . import pipeline
+    ep = load_episode(a.episode); mats = pipeline.load_materials(ep); problems = 0
+    for f in ep["films"]:
+        mf = mats.get(f["key"]); ids = {x["id"] for x in (mf["shots"] + mf["stills"])} if mf else set()
+        pins = {int(k): v for k, v in (f.get("shots") or {}).items()}
+        print(f"\n#{f['rank']} {f['title']}")
+        if 0 in pins:
+            b0 = [x for x in pins[0] if str(x).split("@")[0] not in ids]; problems += len(b0)
+            print(f"   0  [title card]  -> {', '.join(pins[0])}" + (f"   UNKNOWN: {', '.join(b0)}" if b0 else ""))
+        for i, snt in enumerate(pipeline.sentences(f.get("vo", "")), 1):
+            use = pins.get(i, []); bad = [x for x in use if str(x).split("@")[0] not in ids]; problems += len(bad)
+            mark = "!!" if bad else ("  " if use else " ~")
+            print(f" {mark}{i:2d}  {snt}\n        -> {', '.join(use) if use else '(auto)'}" + (f"   UNKNOWN: {', '.join(bad)}" if bad else ""))
+        extra = [k for k in pins if k > len(pipeline.sentences(f.get("vo", "")))]
+        if extra: print(f"   !! shots given for sentence(s) {extra}, but the narration has only {len(pipeline.sentences(f.get('vo', '')))}"); problems += 1
+    print(f"\n{'OK' if not problems else str(problems) + ' problem(s)'}  ( ~ = no shots given, the editor picks automatically )")
+
+
 def main():
     ap = argparse.ArgumentParser(prog="reelrank", description="Turn a ranking script into finished 16:9 and 9:16 videos.")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -57,9 +78,18 @@ def main():
     b.add_argument("--preview", action="store_true", help="render a few still frames instead of the full video (fast check)")
     c = sub.add_parser("check", help="look up the films and trailers without rendering")
     c.add_argument("episode")
-    for x in (r, p, b, c): x.add_argument("--config", default=None)
+    g = sub.add_parser("gather", help="script -> download and index every trailer, clip and still (materials/<slug>/)")
+    g.add_argument("script"); g.add_argument("--slug", default=None)
+    sb = sub.add_parser("storyboard", help="list each film's numbered sentences and the shots pinned to them")
+    sb.add_argument("episode")
+    for x in (r, p, b, c, g, sb): x.add_argument("--config", default=None)
     a = ap.parse_args()
     cfg = load_config(a.config)
+    if a.cmd == "gather":
+        from .gather import gather
+        return gather(cfg, a.script, a.slug)
+    if a.cmd == "storyboard":
+        return storyboard(a, cfg)
 
     if a.cmd == "plan":
         return plan(a, cfg)

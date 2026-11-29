@@ -302,3 +302,11 @@ voice:
 每一段配音生成后，程序会用语音识别把它听写回文字，和文案逐字对比（有 ElevenLabs key 时用 ElevenLabs 的识别，否则用本地 Whisper）。对不上的地方超过阈值（中文 3%，英文、西班牙语 5%，数字的读法不算）就自动重新生成，最多重来 2 次，留最好的一版。最后在 `cache/work/<节目名>/voice_check.md` 写一份中文报告：每段「应该说什么 / 听到了什么 / 哪里对不上 / 哪里在句子中间停顿」。控制台最后会打印一行 `voice check: 18/18 takes match the script`。
 
 项目固定只用 ElevenLabs 的 **v4 模型**（`eleven_v4`），配置里写别的模型会被忽略。v4 在中文和英文上读音都最准（multilingual v2 会把「猎人」读成「戏人」）。v4 停顿偏长，程序默认会收紧：英文、西班牙语 `max_pause 0.28 / max_comma 0.14 / tempo 1.15`，中文 `0.28 / 0.15 / 1.12`；在 `voice` 里写这几项可以覆盖。
+
+## 新流程：给一篇文案，素材反过来改稿（推荐）
+
+1. 把文案放进 `scripts/`，对 Codex 说：「按 CODEX.md，用 scripts/xxx.txt 做一期英文版」（或中文版 / 西语版）。
+2. Codex 会：`python -m reelrank gather` 下载每部片的多支官方预告片和片段、剧照、字幕并切好镜头 → 看缩略图表给每个镜头写描述 → 按 `docs/style.md`（对标大雄探片的写法）对照素材改稿，给每句话指定镜头 → `python -m reelrank storyboard` 检查 → `build` 出片 → 汇报。
+3. 改稿记录在 `materials/<名字>/rewrite_log.md`，配音检查在 `cache/work/<名字>/voice_check.md`。
+
+节目文件里每部片可以写 `shots:`，指定每句话用哪些镜头 / 剧照（编号来自缩略图表，`V2-005@1.5` 表示从该镜头第 1.5 秒开始，第 0 号是片名卡画面）。没写的句子由程序自动挑。

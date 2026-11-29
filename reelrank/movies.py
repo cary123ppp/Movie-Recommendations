@@ -58,7 +58,8 @@ def fetch_movie(cfg, film, cache_dir):
                         imdb_id=d.get("external_ids", {}).get("imdb_id") or d.get("imdb_id"),
                         tmdb_rating=round(d.get("vote_average", 0), 1),
                         trailer_url=_pick_trailer(d.get("videos", {}).get("results", [])),
-                        genres=[g["name"] for g in d.get("genres", [])])
+                        genres=[g["name"] for g in d.get("genres", [])], overview=d.get("overview", ""),
+                        cast=[c["name"] for c in d.get("credits", {}).get("cast", [])[:4]])
         if cfg.get("omdb_key") and meta.get("imdb_id"):
             try:
                 o = requests.get("https://www.omdbapi.com/", params=dict(i=meta["imdb_id"], apikey=cfg["omdb_key"]), timeout=20).json()

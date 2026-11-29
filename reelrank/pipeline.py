@@ -71,9 +71,13 @@ def _source(path, f, key, skip):
 def prepare_films(ep, cfg):
     """Picture source per film (local movie file if given, else the trailer) + a dialogue source (trailer when available)."""
     metas, sources = {}, {}
+    mats = load_materials(ep)
     for f in ep["films"]:
         print(f"> #{f['rank']} {f['title']}")
         m = movies.fetch_movie(cfg, f, cfg["cache_dir"]); metas[f["key"]] = m
+        mf = mats.get(f["key"])
+        if mf and mf["sources"] and not f.get("trailer_file") and not f.get("movie_file"):
+            f["trailer_file"] = mf["sources"][0]["path"]; f.setdefault("crop", mf["sources"][0].get("crop"))
         tpath = None
         if f.get("trailer_file"):
             tpath = Path(f["trailer_file"]).expanduser()
@@ -95,8 +99,40 @@ def prepare_films(ep, cfg):
             src = _source(tpath, f, f["key"], (0.07, 0.13)); src["dlg"] = src
         else:
             raise SystemExit(f"No trailer found for {f['title']}. Add  trailer_url: <youtube link>  or  movie_file: <path>  to the episode file.")
+        src["mat"] = mf; src["extra"] = {}
         sources[f["key"]] = src
     return metas, sources
+
+
+def load_materials(ep):
+    """materials.json written by `gather` (shots and stills per film), keyed by film key."""
+    p = ep.get("materials")
+    if not p: return {}
+    p = Path(p)
+    if p.is_dir(): p = p / "materials.json"
+    if not p.exists(): raise SystemExit(f"materials not found: {p}  (run: python -m reelrank gather <script>)")
+    data = json.loads(p.read_text(encoding="utf-8"))
+    return {f["key"]: f for f in data["films"]}
+
+
+def resolve_pin(src, pid):
+    """A pinned shot / still id from the materials -> (source dict, start time, natural length) or None."""
+    mf = src.get("mat")
+    if not mf: return None
+    pid, _, off = str(pid).strip().partition("@")          # "V2-005@1.5" = start 1.5 s into that shot
+    off = float(off or 0)
+    for st in mf["stills"]:
+        if st["id"] == pid:
+            return dict(key=src["key"], path=st["path"], crop=None, still=True, audio=False, dur=999.0), 0.0, 99.0
+    for sh in mf["shots"]:
+        if sh["id"] == pid:
+            if sh["src"] not in src["extra"]:
+                sd = next(x for x in mf["sources"] if x["id"] == sh["src"])
+                src["extra"][sh["src"]] = src if Path(sd["path"]) == Path(src["path"]) else \
+                    _source(Path(sd["path"]), {"crop": sd.get("crop")}, src["key"], (0.0, 0.0))
+            off = min(max(0.0, off), max(0.0, sh["t1"] - sh["t0"] - 0.5))
+            return src["extra"][sh["src"]], sh["t0"] + 0.04 + off, sh["t1"] - sh["t0"] - 0.08 - off
+    return None
 
 
 def _lines(src, cfg):
@@ -359,7 +395,7 @@ def _runs(a, b, spans, moods, speed, beat_times, sec_start):
     bounds = music.snap(out + [b], [t - sec_start for t in beat_times if sec_start + a < t < sec_start + b], a, b, min_len=0.7)
     res = []
     for x, y in zip(bounds[:-1], bounds[1:]):
-        i = which((x + y) / 2); res.append((x, y, moods[i] if spans else "info", spans[i][2] if spans else ""))
+        i = which((x + y) / 2); res.append((x, y, moods[i] if spans else "info", spans[i][2] if spans else "", i + 1))
     return res
 
 
@@ -406,15 +442,36 @@ def build_jobs(ep, tl, vo, sources, cfg, beat_times):
         prog = keys.index(k) / max(1, len(keys) - 1); speed = SPEED_FIRST + (SPEED_LAST - SPEED_FIRST) * prog
         spans = _spoken(sec, vo); moods = f.get("_moods") or []
         if len(moods) != len(spans): moods = beats.heuristic([sp[2] for sp in spans])[0]
-        add(sec, "mont", src, pk.hero(), 0, HERO)
+        h0 = (f.get("shots") or {}).get(0) or (f.get("shots") or {}).get("0")
+        hp = resolve_pin(src, h0[0]) if h0 else None
+        if hp: add(sec, "mont", hp[0], hp[1], 0, HERO)
+        else: add(sec, "mont", src, pk.hero(), 0, HERO)
         segs, x = [], HERO
         for b in sorted([b for b in sec["blocks"] if b["type"] in ("orig", "brk")], key=lambda b: b["at"]) + [None]:
             end = b["at"] if b else sec["dur"]
             if end - x > 0.05: segs += [("m",) + r for r in _runs(x, end, spans, moods, speed, beat_times, S)]
-            if b: segs.append((b["type"], b["at"], b["at"] + b["dur"], b, "")); x = b["at"] + b["dur"]
+            if b: segs.append((b["type"], b["at"], b["at"] + b["dur"], b, "", None)); x = b["at"] + b["dur"]
+        pins = {int(k): v for k, v in (f.get("shots") or {}).items() if v}
+        merged = []                                  # a sentence with pinned shots is cut over its whole span
+        for sg in segs:
+            if sg[0] == "m" and sg[5] in pins:
+                if merged and merged[-1][0] == "p" and merged[-1][5] == sg[5]: merged[-1] = ("p", merged[-1][1], sg[2], sg[3], sg[4], sg[5])
+                else: merged.append(("p",) + sg[1:])
+            else: merged.append(sg)
+        segs = merged
         art = None; art_lo = render.CTA_AT + render.CTA_LEN + 0.2 if f.get("cta") else render.PKG + 0.6
-        for kind, a, b, info, text in segs:
+        for kind, a, b, info, text, idx in segs:
             if kind == "orig": add(sec, "mont", src["dlg"], info["t0"], a, b, audio=False); continue
+            if kind == "p":
+                items = [r for r in (resolve_pin(src, i) for i in pins[idx]) if r]
+                if items:
+                    n = max(1, min(len(items), int((b - a) / 0.7)))
+                    lens = np.array([min(max(it[2], 0.7), 4.0) for it in items[:n]]); cuts_ = a + np.r_[0, np.cumsum(lens / lens.sum())] * (b - a)
+                    for k_, it in enumerate(items[:n]):
+                        add(sec, "mont", it[0], it[1], cuts_[k_], cuts_[k_ + 1])
+                        if it[0] is src: pk.used.append((it[1], it[1] + cuts_[k_ + 1] - cuts_[k_]))
+                    continue
+                kind = "m"
             planned = (f.get("_breaks") or {}).get(info.get("sent")) if kind == "brk" else None
             t = planned[0] if planned else pk.pick(b - a + 0.05, "loud" if kind == "brk" else info, text)
             add(sec, "mont", src, t, a, b)
@@ -434,7 +491,8 @@ def build_base(fmt, jobs, work):
         i, j = i_j; out = cdir / f"c{i:03d}.mp4"
         kind = "mont" if (fmt == "h" and j["kind"] == "full") else j["kind"]
         vf = (f"crop={j['src']['crop']}," if j["src"].get("crop") else "") + shape(fmt, kind, j["n"] / FPS, j["zin"]) + ",format=yuv420p"
-        run(["ffmpeg", "-v", "error", "-y", "-ss", f"{j['t']:.3f}", "-i", j["src"]["path"], "-filter_complex", vf, "-r", str(FPS), "-frames:v", str(j["n"]),
+        inp = ["-loop", "1", "-framerate", str(FPS), "-i", j["src"]["path"]] if j["src"].get("still") else ["-ss", f"{j['t']:.3f}", "-i", j["src"]["path"]]
+        run(["ffmpeg", "-v", "error", "-y", *inp, "-filter_complex", vf, "-r", str(FPS), "-frames:v", str(j["n"]),
              "-an", "-c:v", "libx264", "-crf", "17", "-preset", "veryfast", "-pix_fmt", "yuv420p", str(out) + ".tmp.mp4"])
         os.replace(str(out) + ".tmp.mp4", out); return out
     with ThreadPoolExecutor(max(1, min(4, (os.cpu_count() or 2)))) as ex:
@@ -614,6 +672,7 @@ def choose_music(ep, cfg, tl):
 
 def build(ep, cfg, formats=("h", "v"), preview=False):
     if ep.get("voice"): cfg = dict(cfg, voice={**cfg["voice"], **ep["voice"]})       # per-episode voice (e.g. a Chinese version)
+    if ep.get("language"): cfg = dict(cfg, voice={**cfg["voice"], "language": ep["language"]})
     slug = ep["slug"]; work = Path(cfg["cache_dir"]) / "work" / slug; work.mkdir(parents=True, exist_ok=True)
     outdir = Path(cfg["output_dir"]); outdir.mkdir(parents=True, exist_ok=True)
     metas, sources = prepare_films(ep, cfg)
