@@ -1,5 +1,5 @@
 """Voice-over generation with per-word timing for captions."""
-import base64, json, re, subprocess, urllib.request
+import base64, json, os, re, subprocess, urllib.request
 from pathlib import Path
 import numpy as np
 
@@ -118,13 +118,56 @@ def refine_with_whisper(wav, words):
     return out
 
 
+SENT_END = "。！？.!?…"
+SOFT_END = "，、；：,;:—"
+
+
+def tighten(wav, words, max_pause=None, max_comma=None, tempo=1.0):
+    """Shorten the long silences between words (sentence ends -> max_pause, commas -> max_comma), then speed up
+    without changing pitch. Word times are moved to match. Returns (words, dur)."""
+    import soundfile as sf
+    x, sr = sf.read(str(wav), dtype="float32")
+    if x.ndim > 1: x = x.mean(1)
+    if (max_pause or max_comma) and len(words) > 1:
+        keep, shift, out = [], 0.0, []
+        cut_at = []                                             # (start, end) of silence to remove, in seconds
+        for a, b in zip(words[:-1], words[1:]):
+            gap = b[1] - a[2]; t = a[0].strip()
+            lim = max_pause if t[-1:] in SENT_END else max_comma if t[-1:] in SOFT_END else None
+            if lim is not None and gap > lim + 0.02: cut_at.append((a[2] + lim / 2, b[1] - lim / 2))
+        segs, pos = [], 0.0
+        for c0, c1 in cut_at: segs.append((pos, c0)); pos = c1
+        segs.append((pos, len(x) / sr))
+        fade = int(sr * 0.008); parts = []
+        for s0, s1 in segs:
+            seg = x[int(s0 * sr):int(s1 * sr)].copy()
+            if len(seg) > 2 * fade: seg[:fade] *= np.linspace(0, 1, fade); seg[-fade:] *= np.linspace(1, 0, fade)
+            parts.append(seg)
+        x = np.concatenate(parts)
+        def moved(t):
+            d = 0.0
+            for c0, c1 in cut_at:
+                if t >= c1: d += c1 - c0
+                elif t > c0: d += t - c0
+            return t - d
+        words = [[w, round(moved(a), 3), round(moved(b), 3)] for w, a, b in words]
+        sf.write(str(wav), x, sr)
+    if tempo and abs(tempo - 1) > 0.005:
+        tmp = str(wav) + ".t.wav"
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(wav), "-af", f"atempo={tempo:.3f}", tmp], check=True)
+        os.replace(tmp, str(wav))
+        words = [[w, round(a / tempo, 3), round(b / tempo, 3)] for w, a, b in words]
+    info = sf.info(str(wav))
+    return words, info.frames / info.samplerate
+
+
 def synth_all(items, cfg, work):
     """items: list of (key, text). Returns {key: {dur, words}}; only changed text is re-voiced."""
     work = Path(work); work.mkdir(parents=True, exist_ok=True)
     vcfg = cfg["voice"]; models = Path(cfg["cache_dir"]) / "models"
     sig = json.dumps([vcfg.get("engine"), vcfg.get("kokoro_voice"), vcfg.get("kokoro_speed"), vcfg.get("elevenlabs_voice_id"),
                       vcfg.get("elevenlabs_model"), vcfg.get("stability"), vcfg.get("style"), vcfg.get("speed"),
-                      vcfg.get("similarity"), vcfg.get("speaker_boost")])
+                      vcfg.get("similarity"), vcfg.get("speaker_boost"), vcfg.get("max_pause"), vcfg.get("max_comma"), vcfg.get("tempo")])
     meta_f = work / "vo.json"; meta = json.loads(meta_f.read_text(encoding="utf-8")) if meta_f.exists() else {}
     for key, text in items:
         wav = work / f"vo_{key}.wav"
@@ -137,6 +180,8 @@ def synth_all(items, cfg, work):
             words, dur = elevenlabs(text, wav, vcfg)
         else:
             words, dur = kokoro(text, wav, vcfg, models); words = refine_with_whisper(wav, words)
+        if vcfg.get("max_pause") or vcfg.get("max_comma") or vcfg.get("tempo"):
+            words, dur = tighten(wav, words, vcfg.get("max_pause"), vcfg.get("max_comma"), float(vcfg.get("tempo") or 1.0))
         meta[key] = dict(text=text, sig=sig, dur=round(dur, 3), words=words)
         meta_f.write_text(json.dumps(meta, indent=1), encoding="utf-8")
     meta_f.write_text(json.dumps(meta, indent=1), encoding="utf-8")

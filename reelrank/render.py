@@ -185,34 +185,111 @@ def laurel_block(cv, x, y, R, t, t0, inner):
         reveal(cv, s, fp, size, kind, x, y + (i - (len(inner) - 1) / 2) * size * 1.2, t, t0 + 0.35 + i * 0.1, 0.5, w=w, track=3, shadow=0.85)
 
 
-# ---------- hook (over a fast montage) ----------
+# ---------- editorial type system (option B): Cormorant Garamond italic + Montserrat small caps ----------
+SERIF, SERIF_I = str(FONTS / "CormorantGaramond.ttf"), str(FONTS / "CormorantGaramond-Italic.ttf")
+IVORY, GOLD_E, DIM_E = (240, 234, 224), (232, 190, 112), (175, 166, 152)
+try:
+    from PIL import features as _pf
+    FEAT = ["lnum"] if _pf.check("raqm") else None          # lining figures (Cormorant defaults to old-style)
+except Exception:
+    FEAT = None
+
+
+@functools.lru_cache(maxsize=2048)
+def spr(s, fp, size, w=None, fill=IVORY, track=0.0, stroke=0, stroke_fill=None):
+    """Text sprite with lining figures. .info['base'] = baseline y inside the sprite."""
+    size = int(size); f = font(fp, size, w); probe = ImageDraw.Draw(Image.new("L", (1, 1)))
+    serif = fp in (SERIF, SERIF_I)
+    def glyph(c):
+        if c.isdigit() and serif and FEAT is None: return font(CINZEL, int(size * 0.78), 500), None
+        return f, (FEAT if serif else None)
+    def length(c):
+        ff, ft = glyph(c); return probe.textlength(c, font=ff, features=ft) if ft else probe.textlength(c, font=ff)
+    ws = [length(c) for c in s]; tw = sum(ws) + track * max(0, len(s) - 1)
+    asc, desc = f.getmetrics(); pad = 8 + stroke
+    im = Image.new("RGBA", (int(tw + 2 * pad) + 1, asc + desc + 2 * pad), (0, 0, 0, 0)); d = ImageDraw.Draw(im); x = pad
+    for c, wd in zip(s, ws):
+        ff, ft = glyph(c); kw = dict(font=ff, fill=fill, anchor="ls", stroke_width=stroke, stroke_fill=stroke_fill)
+        if ft: kw["features"] = ft
+        d.text((x, pad + asc), c, **kw); x += wd + track
+    im.info["base"] = pad + asc
+    return im
+
+
+def _al(im, a):
+    if a >= 0.999: return im
+    o = im.copy(); o.putalpha(im.getchannel("A").point(lambda v: int(v * a))); o.info["base"] = im.info.get("base"); return o
+
+
+def put(cv, im, x, y, anchor="l", a=1.0, shadow=0.0):
+    """Place a sprite by its baseline."""
+    if a <= 0.003: return
+    ox = {"l": 0, "m": im.width / 2, "r": im.width}[anchor]
+    place(cv, _al(im, a), x - ox, y - im.info["base"], "lt", shadow * a)
+
+
+def rise(cv, im, x, y, p, anchor="l", shadow=0.0):
+    """Editorial line-rise: the text slides up from behind its own baseline."""
+    if p <= 0: return
+    e = ease(p); dy = (1 - e) * im.height * 0.85; h = int(im.height - dy)
+    if h <= 0: return
+    ox = {"l": 0, "m": im.width / 2, "r": im.width}[anchor]
+    part = im.crop((0, 0, im.width, h))
+    place(cv, _al(part, min(1, 0.3 + e)), x - ox, y - im.info["base"] + dy, "lt", shadow * e)
+
+
+def hair(cv, x0, x1, y, p, a=70, col=IVORY):
+    if p > 0: ImageDraw.Draw(cv).line([(x0, y), (x0 + (x1 - x0) * ease(p) if p < 1 else x1, y)], fill=col + (a,), width=1)
+
+
+def fit_lines(text, fp, size, w, maxw, min_single=None):
+    """One line if it fits at >= min_single, otherwise two balanced lines. Returns (lines, size)."""
+    s = int(size); lo = min_single or size * 0.62
+    while s > lo and spr(text, fp, s, w).width > maxw: s -= 4
+    if spr(text, fp, s, w).width <= maxw: return [text], s
+    ls = split2(text); s = int(size)
+    while s > 36 and max(spr(l, fp, s, w).width for l in ls) > maxw: s -= 4
+    return ls, s
+
+
+def soft_case(s):
+    return s.title() if s.isupper() else s
+
+
+def big_numeral(n, size):
+    return spr(str(n), SERIF, size, 300, (0, 0, 0, 0), 0, 2, GOLD_E + (110,))
+
+
+# ---------- hook ----------
 def hook(cv, t):
-    h, W, H, brand = S["ep"]["hook"], S["W"], S["H"], S["brand"]; n = len(S["ep"]["films"])
-    lau = [(brand["name"], MONT, 30, 800, "white"), ("OFFICIAL", MONT, 26, 700, "white"), ("SELECTION", MONT, 26, 700, "white"), (str(brand["year"]), MONT, 24, 600, "gold")]
-    head = h["headline"].upper()
-    if S["fmt"] == "h":
-        reveal(cv, h["overline"], LIME, fit(h["overline"], LIME, 74, None, 6, 1600), "gold", W / 2, 300, t, 0.05, 0.5, track=6, track_from=30, sweep_t=0.9, glow=0.5)
-        reveal(cv, head, CINZEL, fit(head, CINZEL, 240, 900, 20, 1760), "white", W / 2, 480, t, 0.25, 0.45, w=900, track=20, track_from=70, shadow=0.9)
-        laurel_block(cv, W / 2, 790, 140, t, 1.0, lau)
-        side(cv, 520, 735, ("stars", 10), [(h["left"][0], "white"), (h["left"][1], "gold")], t, 1.2, sz=(30, 22))
-        side(cv, 1400, 735, ("stars", 10), [(h["right"][0], "white"), (h["right"][1], "gold")], t, 1.3, sz=(30, 22))
-    else:
-        ol = split2(h["overline"]) if len(h["overline"]) > 14 else [h["overline"]]
-        for i, l in enumerate(ol):
-            reveal(cv, l, LIME, fit(l, LIME, 92, None, 6, 960), "gold", W / 2, 430 + i * 110, t, 0.05 + i * 0.08, 0.5, track=6, track_from=30, sweep_t=0.9, glow=0.5)
-        hl = split2(head) if len(head) > 7 else [head]; size = min(fit(l, CINZEL, 230, 900, 18, 980) for l in hl)
-        y0 = 430 + (len(ol) - 1) * 110 + 190
-        for i, l in enumerate(hl):
-            reveal(cv, l, CINZEL, size, "white", W / 2, y0 + i * size, t, 0.25 + i * 0.1, 0.45, w=900, track=18, track_from=60, shadow=0.9)
-        ly = max(1260, y0 + len(hl) * size + 110)
-        laurel_block(cv, W / 2, ly, 130, t, 1.0, [(a, b, c - 3, d, e) for a, b, c, d, e in lau])
-        side(cv, 270, ly + 230, ("stars", 10), [(h["left"][0], "white"), (h["left"][1], "gold")], t, 1.2, r=19, sz=(28, 20))
-        side(cv, 810, ly + 230, ("stars", 10), [(h["right"][0], "white"), (h["right"][1], "gold")], t, 1.3, r=19, sz=(28, 20))
-    flash(cv, 0.85 * (1 - ramp(t, 0, 0.12)))
-    flash(cv, 0.55 * (1 - ramp(t, 1.0, 1.12)) * (t >= 1.0))
+    h, W, brand = S["ep"]["hook"], S["W"], S["brand"]; hfmt = S["fmt"] == "h"
+    x0, maxw = (140, 1300) if hfmt else (96, 888)
+    y = 330 if hfmt else 560; sh = 0.85
+    rise(cv, spr(f"{brand['name']}  PRESENTS", MONT, 22, 700, GOLD_E, 10), x0, y, ramp(t, 0.0, 0.45), shadow=sh)
+    hair(cv, x0, x0 + maxw, y + 30, ramp(t, 0.1, 0.9))
+    ls, size = fit_lines(h["overline"], SERIF_I, 120 if hfmt else 96, 500, maxw)
+    y += 30 + size * 0.95
+    for i, l in enumerate(ls):
+        rise(cv, spr(l, SERIF_I, size, 500, IVORY), x0 - 4, y, ramp(t, 0.3 + i * 0.12, 0.9 + i * 0.12), shadow=sh); y += size * 0.92
+    hl = soft_case(h["headline"]); ls2, s2 = fit_lines(hl, SERIF_I, 150 if hfmt else 124, 600, maxw)
+    y += s2 * 0.08
+    for i, l in enumerate(ls2):
+        rise(cv, spr(l, SERIF_I, s2, 600, GOLD_E), x0 - 4, y, ramp(t, 0.55 + i * 0.12, 1.15 + i * 0.12), shadow=sh); y += s2 * 0.92
+    items = [x for pair in (h.get("left", []), h.get("right", [])) for x in pair]
+    rows = [items] if hfmt else [items[:2], items[2:]]
+    y += 40
+    for r, row in enumerate(rows):
+        x = x0
+        for k, it in enumerate(row):
+            im = spr(it.upper(), MONT, 20, 600, DIM_E if k % 2 else IVORY, 4)
+            rise(cv, im, x, y, ramp(t, 0.9 + (r * 2 + k) * 0.08, 1.35 + (r * 2 + k) * 0.08), shadow=sh); x += im.width + 18
+            if k < len(row) - 1:
+                if ramp(t, 0.9 + k * 0.08, 1.35) > 0.5: ImageDraw.Draw(cv).line([(x - 9, y - 16), (x - 9, y + 2)], fill=IVORY + (80,), width=1)
+        y += 44
+    flash(cv, 0.5 * (1 - ramp(t, 0, 0.12)))
 
 
-# ---------- film: title package ----------
+# ---------- film: title card ----------
 def meta_text(m):
     bits = [f"{m['rating_label']} {m['imdb']}"]
     if m.get("director"): bits.append(f"Dir. {m['director']}")
@@ -222,66 +299,68 @@ def meta_text(m):
 def tagline(f, m):
     return f.get("tagline") or "  ·  ".join(x.title() for x in m["fact"] if x)
 
+def title_card(cv, f, m, lt, P, sh=0.0):
+    """NO. 10 of 10 / hairline / big italic title / tagline / meta, with a giant outlined numeral behind."""
+    n = len(S["ep"]["films"]); x0, maxw = P["x0"], P["maxw"]
+    bx, by, bs, ba = P["big"]
+    num = big_numeral(f["rank"], bs)
+    put(cv, num, bx + 30 * (1 - ease(ramp(lt, 0.2, 1.4))), by + num.info["base"] - num.height / 2, "r", ease(ramp(lt, 0.2, 1.2)) * ba)
+    kick = spr(f"NO. {f['rank']:02d}", MONT, 22, 700, GOLD_E, 8)
+    rise(cv, kick, x0, P["kick"], ramp(lt, 0.0, 0.45), shadow=sh)
+    rise(cv, spr(f"of {n}", SERIF_I, 30, 500, DIM_E), x0 + kick.width - 2, P["kick"], ramp(lt, 0.1, 0.55), shadow=sh)
+    hair(cv, x0, x0 + maxw, P["kick"] + 25, ramp(lt, 0.1, 0.8))
+    ls, size = fit_lines(f["title"], SERIF_I, P["tsize"], 600, maxw, P["tsize"] * 0.66)
+    y = P["title"] - (len(ls) - 1) * size * 0.9
+    for i, l in enumerate(ls):
+        rise(cv, spr(l, SERIF_I, size, 600, IVORY), x0 - 6, y, ramp(lt, 0.35 + i * 0.1, 1.05 + i * 0.1), shadow=sh); y += size * 0.9
+    tg = tagline(f, m); tsz = P["tag_size"]
+    while tsz > 26 and spr(tg, SERIF_I, tsz, 500).width > maxw: tsz -= 2
+    rise(cv, spr(tg, SERIF_I, tsz, 500, GOLD_E), x0, P["tag"], ramp(lt, 0.7, 1.25), shadow=sh)
+    bits = [(f"{m['rating_label']} {m['imdb']}", IVORY, 600)] + ([(f"Dir. {m['director']}", DIM_E, 500)] if m.get("director") else []) + \
+           ([(str(m["year"]), DIM_E, 500)] if m.get("year") else [])
+    x = x0
+    for k, (b, col, wt) in enumerate(bits):
+        im = spr(b, MONT, P["meta_size"], wt, col, 3); p = ramp(lt, 1.0 + k * 0.1, 1.45 + k * 0.1)
+        rise(cv, im, x, P["meta"], p, shadow=sh); x += im.width + 22
+        if k < len(bits) - 1 and p > 0.5: ImageDraw.Draw(cv).line([(x - 13, P["meta"] - 18), (x - 13, P["meta"] + 2)], fill=IVORY + (80,), width=1)
+
+PV = dict(x0=96, maxw=888, kick=140, title=405, tsize=150, tag=482, tag_size=44, meta=592, meta_size=20, big=(1040, 330, 520, 0.95))
+PH = dict(x0=110, maxw=900, kick=515, title=690, tsize=150, tag=765, tag_size=46, meta=835, meta_size=22, big=(1230, 630, 600, 0.8))
+
 def package_h(cv, f, m, lt):
     if lt > PKG: return
-    out = 1 - ease(ramp(lt, PKG - 0.3, PKG)); x0 = 110
-    cv.alpha_composite(S["lscrim"], (0, 0)) if out > 0.99 else cv.alpha_composite(_fade(S["lscrim"], out), (0, 0))
-    title = f["title"].upper(); size = fit(title, CINZEL, 104, 800, 6, 1150)
-    reveal(cv, f"Nº {f['rank']}", CINZEL, 46, "gold", x0, 585, lt, 0.05, 0.4, w=800, anchor="lt", dx=60, dy=0, shadow=0.7 * out)
-    rule_x = x0 + text_mask(f"Nº {f['rank']}", CINZEL, 46, 800, 0).size[0] + 22
-    p = ease(ramp(lt, 0.15, 0.6)) * out
-    if p > 0: ImageDraw.Draw(cv).line([(rule_x, 612), (rule_x + 260 * p, 612)], fill=GOLD + (int(200 * p),), width=2)
-    reveal(cv, title, CINZEL, size, "white", x0, 640, lt, 0.12, 0.45, w=800, track=6, anchor="lt", dx=80, dy=0, shadow=0.9 * out)
-    tl_ = tagline(f, m); reveal(cv, tl_, LIME, fit(tl_, LIME, 44, None, 3, 1100), "gold", x0 + 2, 640 + size + 22, lt, 0.3, 0.45, track=3,
-                                anchor="lt", dx=80, dy=0, sweep_t=0.8, glow=0.35 * out)
-    yy = 640 + size + 100
-    nf, half = stars_for(m["imdb"]); pops = [back(ramp(lt, 0.5 + i * 0.08, 0.8 + i * 0.08)) * out for i in range(5)]
-    st = orn.stars(nf, half, 15, pops); place(cv, st, x0, yy, "lm", 0.5)
-    reveal(cv, meta_text(m), MONT, 28, "white", x0 + st.width + 18, yy, lt, 0.6, 0.4, w=600, track=2, anchor="lm", dx=40, dy=0, shadow=0.8 * out)
-    if out < 1: pass
+    out = 1 - ease(ramp(lt, PKG - 0.3, PKG))
+    cv.alpha_composite(S["lscrim"] if out > 0.99 else _fade(S["lscrim"], out), (0, 0))
+    layer = Image.new("RGBA", cv.size, (0, 0, 0, 0)); title_card(layer, f, m, lt, PH, sh=0.7)
+    cv.alpha_composite(layer if out > 0.99 else _fade(layer, out))
 
 def _fade(im, k):
     a = im.getchannel("A").point(lambda v: int(v * k)); o = im.copy(); o.putalpha(a); return o
 
 def header_v(cv, f, m, lt):
-    W = S["W"]
-    ladder(cv, f["rank"], W / 2, 215, 30)
-    p = ease(ramp(lt, 0, 0.6))
-    place(cv, orn.laurel(70, int(round(p * 100))), W / 2, 330, "mm", 0.5)
-    reveal(cv, f"Nº {f['rank']}", CINZEL, 58, "gold", W / 2, 338, lt, 0.1, 0.4, w=800, shadow=0.6)
-    title = f["title"].upper()
-    reveal(cv, title, CINZEL, fit(title, CINZEL, 76, 800, 4, 980), "white", W / 2, 478, lt, 0.15, 0.45, w=800, track=4, dy=24)
-    tl_ = tagline(f, m)
-    reveal(cv, tl_, LIME, fit(tl_, LIME, 40, None, 2, 980), "gold", W / 2, 548, lt, 0.3, 0.45, track=2, sweep_t=0.8, glow=0.35)
-    nf, half = stars_for(m["imdb"]); pops = [back(ramp(lt, 0.45 + i * 0.08, 0.75 + i * 0.08)) for i in range(5)]
-    st = orn.stars(nf, half, 14, pops); mt = meta_text(m); mw = text_mask(mt, MONT, 26, 600, 1).size[0]
-    x0 = W / 2 - (st.width + 16 + mw) / 2
-    place(cv, st, x0, 612, "lm", 0.5)
-    reveal(cv, mt, MONT, 26, "white", x0 + st.width + 16, 612, lt, 0.55, 0.4, w=600, track=1, anchor="lm", dy=0)
-    rule(cv, W / 2, 668, 160, ease(ramp(lt, 0.2, 0.8))); rule(cv, W / 2, 1320, 160, ease(ramp(lt, 0.2, 0.8)))
+    title_card(cv, f, m, lt, PV)
 
-def ladder(cv, cur, x, y, size, alpha=1.0):
-    n = len(S["ep"]["films"]); order = list(range(n, 0, -1)); gap = size * 1.7; x0 = x - gap * (n - 1) / 2
-    for i, r in enumerate(order):
-        txt(cv, ROMAN[r - 1], CINZEL, size, "gold" if r == cur else "dim", x0 + i * gap, y, w=700, alpha=alpha * (1.0 if r == cur else 0.5), shadow=0.6)
+def corner_h(cv, f, a):
+    """Small running label once the title card has left: NO. 10  Warfare ........ progress dashes."""
+    if a <= 0: return
+    k = spr(f"NO. {f['rank']:02d}", MONT, 18, 700, GOLD_E, 6); put(cv, k, 110, 80, "l", a, 0.7)
+    put(cv, spr(f["title"], SERIF_I, 36, 600, IVORY), 110 + k.width + 12, 80, "l", a, 0.7)
+    n = len(S["ep"]["films"]); d = ImageDraw.Draw(cv); x1 = S["W"] - 110; w, g = 18, 8
+    for i, r in enumerate(range(n, 0, -1)):
+        x = x1 - (n - i) * (w + g) + g; col = GOLD_E if r == f["rank"] else IVORY
+        d.line([(x, 74), (x + w, 74)], fill=col + (int(255 * a * (1 if r == f["rank"] else 0.35)),), width=3 if r == f["rank"] else 2)
 
 
 # ---------- big brush title ----------
 @functools.lru_cache(maxsize=32)
 def art_img(title, size):
-    """Cream brush lettering with a distressed edge."""
-    m = text_mask(title, BRUSH, size, None, 2)
-    rng = np.random.default_rng(len(title) * 31 + size)
-    a = np.asarray(m, np.float32) / 255
-    speck = rng.random(a.shape) > 0.035                       # tiny dry-brush holes
-    streak = np.repeat(rng.random((a.shape[0], 1)) > 0.08, a.shape[1], 1)
-    a = a * speck * (0.86 + 0.14 * streak)
-    rgb = np.empty(a.shape + (3,), np.float32); rgb[...] = (247, 238, 222)
-    return Image.fromarray(np.dstack([rgb, a * 255]).astype(np.uint8), "RGBA")
+    """Big ivory italic title (editorial)."""
+    return spr(title, SERIF_I, size, 600, IVORY)
 
 def art_title(cv, f, m, u, cx, cy, maxw, size0):
     if not (0 <= u < ART_LEN): return
-    title = f["title"]; size = fit(title, BRUSH, size0, None, 2, maxw)
+    title = f["title"]; size = int(size0)
+    while size > 40 and spr(title, SERIF_I, size, 600).width > maxw: size -= 6
     im = art_img(title, size)
     sc = (1.22 - 0.22 * ease(u / 0.28)) * (1 + 0.04 * u / ART_LEN)
     a = min(1, u / 0.06) * (1 - ramp(u, ART_LEN - 0.3, ART_LEN))
@@ -289,8 +368,8 @@ def art_title(cv, f, m, u, cx, cy, maxw, size0):
     if a < 1: im2.putalpha(im2.getchannel("A").point(lambda v: int(v * a)))
     place(cv, im2, cx, cy, "mm", 0.8 * a, glow=0.75 * a)
     sub = "  ·  ".join(x for x in [str(m.get("year") or ""), (m.get("director") or "").upper()] if x)
-    if sub: reveal(cv, sub, MONT, 26 if S["fmt"] == "h" else 24, "white", cx, cy + im2.height / 2 + 26, u, 0.2, 0.35, w=600, track=8, shadow=0.8)
-    flash(cv, 0.75 * (1 - ramp(u, 0, 0.1)))
+    if sub: reveal(cv, sub, MONT, 24 if S["fmt"] == "h" else 22, "white", cx, cy + im2.height / 2 + 22, u, 0.2, 0.35, w=600, track=8, shadow=0.8)
+    flash(cv, 0.5 * (1 - ramp(u, 0, 0.1)))
 
 
 # ---------- mid-video "like" prompt (cta: true on a film in the episode file) ----------
@@ -369,43 +448,57 @@ def draw_caption(cv, t):
 
 # ---------- outro ----------
 def outro(cv, s, lt):
-    W, H = S["W"], S["H"]; q = S["ep"]["outro"]["question"]; big = q[1].upper(); la = s["list_at"]
-    if lt < la:
-        if S["fmt"] == "h":
-            reveal(cv, q[0], LIME, 84, "gold", W / 2, 420, lt, 0.1, 0.5, track=6, track_from=26, sweep_t=0.8, glow=0.5)
-            reveal(cv, big, CINZEL, fit(big, CINZEL, 150, 900, 12, 1760), "white", W / 2, 580, lt, 0.3, 0.5, w=900, track=12, track_from=50, shadow=0.9)
-        else:
-            reveal(cv, q[0], LIME, 96, "gold", W / 2, 720, lt, 0.1, 0.5, track=6, track_from=26, sweep_t=0.8, glow=0.5)
-            ls = split2(big) if len(big) > 9 else [big]; size = min(fit(l, CINZEL, 160, 900, 12, 980) for l in ls)
-            for i, l in enumerate(ls):
-                reveal(cv, l, CINZEL, size, "white", W / 2, 900 + i * size * 1.1, lt, 0.3 + i * 0.1, 0.5, w=900, track=12, track_from=50, shadow=0.9)
+    W, H = S["W"], S["H"]; hfmt = S["fmt"] == "h"; la = s["list_at"]
+    if lt < la:                                              # the closing question
+        q = S["ep"]["outro"]["question"]; x0, maxw = (140, 1500) if hfmt else (96, 888)
+        l1, s1 = fit_lines(q[0], SERIF_I, 110 if hfmt else 92, 500, maxw)
+        l2, s2 = fit_lines(soft_case(q[1]), SERIF_I, 160 if hfmt else 132, 600, maxw)
+        y = (440 if hfmt else 800) - (len(l1) - 1) * s1 * 0.9
+        for i, l in enumerate(l1): rise(cv, spr(l, SERIF_I, s1, 500, IVORY), x0, y, ramp(lt, 0.1 + i * 0.1, 0.7 + i * 0.1), shadow=0.85); y += s1 * 0.92
+        y += s2 * 0.12
+        for i, l in enumerate(l2): rise(cv, spr(l, SERIF_I, s2, 600, GOLD_E), x0, y, ramp(lt, 0.35 + i * 0.1, 0.95 + i * 0.1), shadow=0.85); y += s2 * 0.9
         return
-    u = lt - la; films = sorted(S["ep"]["films"], key=lambda f: f["rank"]); n = len(films)
-    hfmt = S["fmt"] == "h"
-    reveal(cv, "THE RANKING", CINZEL, 72 if hfmt else 70, "white", W / 2, 110 if hfmt else 330, u, 0.05, 0.4, w=800, track=14, track_from=40)
-    rule(cv, W / 2, 168 if hfmt else 395, 220, ease(ramp(u, 0.15, 0.6)))
-    row_h = min(110, (790 if hfmt else 900) / max(1, n)); y0 = (200 if hfmt else 500) + row_h / 2
-    for i, f in enumerate(films):
-        m = S["metas"][f["key"]]; y = y0 + i * row_h; t0 = 0.2 + i * 0.12
-        col = "gold" if f["rank"] == 1 else "white"
-        if hfmt:
-            fs = int(min(60, row_h * 0.66))
-            reveal(cv, f"Nº {f['rank']}", CINZEL, fs - 4, "gold", 330, y, u, t0, 0.35, w=800, anchor="lm", dx=40, dy=0)
-            title = f["title"].upper()
-            reveal(cv, title, CINZEL, fit(title, CINZEL, fs, 700, 3, 900), col, 500, y, u, t0 + 0.04, 0.35, w=700, track=3, anchor="lm", dx=40, dy=0)
-            nf, half = stars_for(m["imdb"]); pops = [back(ramp(u, t0 + 0.2 + k * 0.05, t0 + 0.45 + k * 0.05)) for k in range(5)]
-            st = orn.stars(nf, half, 18, pops); place(cv, st, 1560 - st.width, y, "lm", 0.5)
-            reveal(cv, f"{m['imdb']}", MONT, 36, "white", 1580, y, u, t0 + 0.2, 0.35, w=700, anchor="lm", dy=0)
-        else:
-            reveal(cv, f"Nº {f['rank']}", CINZEL, 46, "gold", 80, y - 22, u, t0, 0.35, w=800, anchor="lm", dx=40, dy=0)
-            title = f["title"].upper()
-            reveal(cv, title, CINZEL, fit(title, CINZEL, 50, 700, 3, 780), col, 210, y - 22, u, t0 + 0.04, 0.35, w=700, track=3, anchor="lm", dx=40, dy=0)
-            nf, half = stars_for(m["imdb"]); pops = [back(ramp(u, t0 + 0.2 + k * 0.05, t0 + 0.45 + k * 0.05)) for k in range(5)]
-            st = orn.stars(nf, half, 13, pops); place(cv, st, 212, y + 30, "lm", 0.5)
-            reveal(cv, f"{m['rating_label']} {m['imdb']}", MONT, 24, "white", 212 + st.width + 14, y + 30, u, t0 + 0.2, 0.35, w=600, anchor="lm", dy=0)
-    name = S["brand"]["name"]
-    reveal(cv, f"Follow {name} for more rankings", LIME, 40 if hfmt else 42, "gold", W / 2, (1030 if hfmt else 1540), u, 0.8, 0.5, track=2, sweep_t=1.2, glow=0.4)
-    flash(cv, 0.6 * (1 - ramp(u, 0, 0.12)))
+    u = lt - la; films = sorted(S["ep"]["films"], key=lambda f: f["rank"]); n = len(films); top = films[0]; mt = S["metas"][top["key"]]
+    hk = S["ep"]["hook"]; brand = S["brand"]["name"]
+    head = [hk["overline"], soft_case(hk["headline"])]
+    if hfmt: x0, x1, lx1 = 140, 1780, 820
+    else: x0, x1, lx1 = 96, 984, 984
+    rise(cv, spr("THE  RANKING", MONT, 24, 700, GOLD_E, 12), x0, 130 if hfmt else 190, ramp(u, 0.0, 0.5))
+    rise(cv, spr(f"{n} films", SERIF_I, 34, 500, DIM_E), x1, 130 if hfmt else 190, ramp(u, 0.2, 0.7), "r")
+    hair(cv, x0, x1, 160 if hfmt else 222, ramp(u, 0.1, 1.0), 90)
+    # headline (from the hook) + No. 1
+    y = 255 if hfmt else 330; hs = 64 if hfmt else 76
+    for k, txt_ in enumerate(head):
+        ls, sz = fit_lines(txt_, SERIF_I, hs, 500, lx1 - x0)
+        for l in ls:
+            rise(cv, spr(l, SERIF_I, sz, 500, GOLD_E if k else IVORY), x0, y, ramp(u, 0.35 + k * 0.12, 0.95 + k * 0.12)); y += sz * 1.1
+    num = big_numeral(1, 600 if hfmt else 980)
+    nb = (y + 170) if hfmt else (y + 230)
+    put(cv, num, (900 if hfmt else 1100) + 40 * (1 - ease(ramp(u, 2.6, 3.8))), nb + num.info["base"] - num.height / 2 - (40 if hfmt else 120), "r", ease(ramp(u, 2.6, 3.6)) * 0.9)
+    y += 50 if hfmt else 70
+    rise(cv, spr("NO. 01", MONT, 22, 700, GOLD_E, 8), x0, y, ramp(u, 2.7, 3.1)); y += 120 if hfmt else 130
+    ls, sz = fit_lines(top["title"], SERIF_I, 110 if hfmt else 118, 600, lx1 - x0, 76)
+    for i, l in enumerate(ls):
+        rise(cv, spr(l, SERIF_I, sz, 600, IVORY), x0 - 6, y, ramp(u, 2.85 + i * 0.1, 3.6 + i * 0.1)); y += sz * 0.92
+    rise(cv, spr(meta_text(mt).replace("   ·   ", "  ·  "), MONT, 20, 500, DIM_E, 3), x0, y - sz * 0.92 + 52, ramp(u, 3.2, 3.7))
+    # the list, #2 down
+    rest = films[1:]
+    if hfmt: rx0, ry0, ry1 = 980, 230, 990
+    else: rx0, ry0, ry1 = x0, y + 40, 1730
+    rh = min(86, (ry1 - ry0) / max(1, len(rest)))
+    tsz = int(min(48, rh * 0.58))
+    for i, f in enumerate(rest):
+        m = S["metas"][f["key"]]; t0 = 1.1 + i * 0.14; yy = ry0 + i * rh; base = yy + rh * 0.66
+        hair(cv, rx0, x1, yy, ramp(u, t0, t0 + 0.6), 40)
+        rise(cv, spr(f"{f['rank']:02d}", MONT, 22, 600, GOLD_E, 2), rx0, base - 6, ramp(u, t0 + 0.05, t0 + 0.5))
+        title = f["title"]; s_ = tsz
+        while s_ > 24 and spr(title, SERIF_I, s_, 500).width > (x1 - rx0 - 86 - 90): s_ -= 2
+        rise(cv, spr(title, SERIF_I, s_, 500, IVORY), rx0 + 86, base, ramp(u, t0 + 0.1, t0 + 0.65))
+        rise(cv, spr(str(m.get("year") or m["imdb"]), MONT, 20, 500, DIM_E, 2), x1, base - 6, ramp(u, t0 + 0.2, t0 + 0.6), "r")
+    hair(cv, rx0, x1, ry0 + len(rest) * rh, ramp(u, 1.1 + len(rest) * 0.14, 1.7 + len(rest) * 0.14), 40)
+    fy = 1010 if hfmt else 1830
+    rise(cv, spr(brand, MONT, 22, 700, GOLD_E, 10), x0, fy, ramp(u, 4.0, 4.4))
+    rise(cv, spr("Follow for the next list", SERIF_I, 30, 500, DIM_E), (lx1 if hfmt else x1), fy, ramp(u, 4.15, 4.6), "r")
 
 
 # ---------- frame ----------
@@ -422,12 +515,7 @@ def frame(base, t):
             cv.alpha_composite(S["tscrim"], (0, 0)); cv.alpha_composite(S["bscrim"], (0, H - S["bscrim"].height))
             package_h(cv, f, m, lt)
             art_title(cv, f, m, u, W / 2, H * 0.44, 1500, 190)
-            a = ease(ramp(lt, PKG - 0.2, PKG + 0.3))
-            if a > 0:
-                txt(cv, f"Nº {f['rank']}", CINZEL, 32, "gold", 110, 70, w=800, anchor="lm", alpha=a, shadow=0.6)
-                nw = text_mask(f"Nº {f['rank']}", CINZEL, 32, 800, 0).size[0]
-                txt(cv, f["title"].upper(), CINZEL, 32, "white", 110 + nw + 16, 70, w=700, track=4, anchor="lm", alpha=0.92 * a, shadow=0.6)
-            ladder(cv, f["rank"], W - 110 - 26 * 1.7 * (len(S["ep"]["films"]) - 1) / 2, 70, 26)
+            corner_h(cv, f, ease(ramp(lt, PKG - 0.2, PKG + 0.3)))
         else:
             a = S["vbg"] + S["rng"].normal(0, 3.5, (H, W))[..., None]
             y0, y1 = S["lay"]["band"]; a[y0:y1] = base[y0:y1]
@@ -449,8 +537,8 @@ def frame(base, t):
         return cv.convert("RGB")
     if kind == "hook" or (kind == "outro" and lt < s["list_at"]):
         hold = HOOK_PKG if kind == "hook" else OUTRO_Q; k = 1 - ease(ramp(lt, hold, hold + 0.35))
-        dim = (0.5 if kind == "hook" else 0.42) * k + 0.95 * (1 - k)
-        a = base.astype(np.float32) * dim + embers(t) * 0.6 * k
+        dim = (0.42 if kind == "hook" else 0.36) * k + 0.95 * (1 - k)
+        a = base.astype(np.float32) * dim
         cv = Image.fromarray(np.clip(a, 0, 255).astype(np.uint8)).convert("RGBA")
         if k > 0:
             layer = Image.new("RGBA", cv.size, (0, 0, 0, 0))
@@ -460,7 +548,7 @@ def frame(base, t):
             if hfmt: cv.alpha_composite(S["bscrim"], (0, H - S["bscrim"].height))
             draw_caption(cv, t)
         return cv.convert("RGB")
-    a = base.astype(np.float32) * 0.32 + embers(t) * 0.9 + S["rng"].normal(0, 4, (H, W))[..., None]
+    a = base.astype(np.float32) * 0.16 + S["rng"].normal(0, 3, (H, W))[..., None]
     cv = Image.fromarray(np.clip(a, 0, 255).astype(np.uint8)).convert("RGBA")
     outro(cv, s, lt); black(cv, ramp(lt, s["dur"] - 0.4, s["dur"]))
     return cv.convert("RGB")

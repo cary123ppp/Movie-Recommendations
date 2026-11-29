@@ -13,7 +13,7 @@
 4. AI 配音，并生成逐词高亮的字幕；
 5. 在解说之间插入 2～4 秒的**电影原声台词**（画面和声音同步），开头还可以先放一句原声当"冷开场"；
 6. 让混剪画面**跟着解说内容走**：解说说到直升机，画面就是直升机；
-7. 按 ReelRank 的风格剪辑：电影节风格的片名卡（麦穗、星级、火星粒子）、快节奏混剪、金色字幕；
+7. 按 ReelRank 的风格剪辑：杂志风格的片名卡和排名清单（Cormorant 斜体衬线、细线、巨大描边数字，文字从基线下方升起）、快节奏混剪、金色字幕；
 8. 混音：背景音乐（自动避让人声）+ 预告片原声音效 + 处理过的配音 + 冲击音效；横屏版按 YouTube 标准 -14 LUFS，竖屏版按 TikTok 的习惯做得更响（-10 LUFS）。
 
 ---
@@ -267,7 +267,7 @@ reelrank/
   pipeline.py   时间线、素材剪切、混音、导出
   render.py     画面渲染（片名卡、混剪版式、字幕）
   ornament.py   麦穗和星星
-assets/fonts/   字体（Cinzel、Limelight、Montserrat，均为 SIL 开源字体协议）
+assets/fonts/   字体（Cormorant Garamond、Cinzel、Montserrat 等，均为 SIL 开源字体协议）
 scripts/        自由格式文案（.txt）
 episodes/       剪辑计划（.yaml）
 ```
@@ -284,3 +284,15 @@ episodes/       剪辑计划（.yaml）
   ```
 - **字体：** Windows 自动用微软雅黑粗体。想换字体，在节目文件里加 `cjk_font: C:/Windows/Fonts/你的字体.ttf`。
 - **原声台词的中文字幕：** 在 `originals` 里加 `caption`，例如 `{quote: "Welcome to Benghazi.", caption: "欢迎来到班加西", after_sentence: 2}`。
+
+### 语速和停顿
+
+有些声音句子之间停得太久，可以在 `voice` 里加这几项（英文、中文都能用）：
+
+```yaml
+voice:
+  speed: 1.15        # ElevenLabs 自己的语速（0.7–1.2）
+  max_pause: 0.26    # 句号后的停顿最多留多少秒
+  max_comma: 0.13    # 逗号后的停顿最多留多少秒
+  tempo: 1.08        # 生成后再整体加速，音调不变（1.0 = 不加速，建议不超过 1.15）
+```

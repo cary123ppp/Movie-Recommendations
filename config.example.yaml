@@ -22,6 +22,9 @@ voice:
   style: 0.15          # 0-1, how dramatic; higher also exaggerates fry
   speaker_boost: false
   speed: 1.05          # 0.7-1.2; this voice lands at about 3.3 words per second (short-video recap pace)
+  # max_pause: 0.26    # optional: cap the silence after a sentence (seconds)
+  # max_comma: 0.13    # optional: cap the silence after a comma
+  # tempo: 1.08        # optional: speed up after synthesis without changing pitch
   kokoro_voice: am_michael
   kokoro_speed: 1.08
 
