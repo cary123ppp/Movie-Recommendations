@@ -201,6 +201,8 @@ python -m reelrank build episodes/xxx.yaml --config config_horror.yaml
 
 **背景音乐：** 在 `config.yaml` 里填 `music_dir: D:/BGM`（你的音乐文件夹）。每期由 DeepSeek 根据主题从文件名里挑一首，没填 DeepSeek key 时按关键词挑，例如"史诗/震撼/预告/燃"。程序会自动检测节拍，让剪辑点卡在节拍上，并把音乐最高潮的段落对准第 1 名出场。想指定某首，就在文案的 yaml 最上面写 `music: 破晓微光`（写文件名的一部分就行）。
 
+**混音方式：** 解说、电影原声、背景音乐三层始终同时存在，只是音量随时间变化：有解说时，电影原声压到约 -11 dB、音乐也压低；句子之间和没有解说的地方，电影原声和音乐都恢复到全音量；播放原声台词时，音乐再压低一些。想调这几个比例，改 `reelrank/pipeline.py` 开头的 `STEM_UNDER_VO`、`MUSIC_UNDER_VO` 等数值即可。
+
 **config.yaml 里的相关开关：**
 ```yaml
 originals:

@@ -332,10 +332,48 @@ def make_sfx(work):
         run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "aevalsrc='0.6*sin(2*PI*55*t)':s=48000:d=40", "-ac", "2", "-af", "volume=0.6", str(w / "drone.wav")])
 
 
+# mix levels (linear gain). Film sound and music are always there; they dip under the narration.
+STEM_OPEN, STEM_UNDER_VO = 1.0, 0.28        # trailer sound: full in gaps, about -11 dB under narration
+MUSIC_OPEN, MUSIC_UNDER_VO, MUSIC_UNDER_LINE = 0.75, 0.42, 0.28
+RAMP = 0.12
+
+
+def speech_spans(tl, vo):
+    """Timeline intervals where narration is speaking, and where original movie lines play."""
+    narr, lines = [], []
+    for s in tl["sections"]:
+        for b in s["blocks"]:
+            off = s["start"] + b["at"]
+            if b["type"] == "orig": lines.append((off, off + b["dur"])); continue
+            words = vo[b["key"]]["words"]
+            if not words: continue
+            cur = [off + words[0][1], off + words[0][2]]
+            for _, ws, we in words[1:]:
+                if off + ws - cur[1] < 0.3: cur[1] = off + we        # short pauses stay ducked
+                else: narr.append(tuple(cur)); cur = [off + ws, off + we]
+            narr.append(tuple(cur))
+    return narr, lines
+
+
+def envelope(total, spans_levels, base, sr=1000):
+    """Gain curve: `base`, dipping to each span's level with RAMP-second fades. Returns float32 array at sr Hz."""
+    n = int(total * sr) + 1; t = np.arange(n) / sr; g = np.full(n, base, np.float32)
+    for (a, b), lvl in spans_levels:
+        a, b = a - 0.06, b + 0.10
+        k = np.clip(np.minimum((t - (a - RAMP)) / RAMP, ((b + RAMP) - t) / RAMP), 0, 1)
+        g = np.minimum(g, base - (base - lvl) * k)
+    return g
+
+
+def write_env(path, g, sr=1000):
+    import soundfile as sf
+    sf.write(str(path), g, sr, subtype="FLOAT")
+
+
 VO_FX = "highpass=f=85,acompressor=threshold=-20dB:ratio=3.5:attack=4:release=90:makeup=3,equalizer=f=3200:t=q:w=1.2:g=3,equalizer=f=250:t=q:w=1:g=-2"
 
 
-def mix_audio(tl, work, sources, stem, track=None, offset=0.0):
+def mix_audio(tl, work, sources, stem, vo, track=None, offset=0.0):
     """Returns {'h': wav at -14 LUFS (YouTube), 'v': wav at -10 LUFS (TikTok)}."""
     w = Path(work); make_sfx(w); tot = tl["total"]
     ins, fl, voices, sfx = [], [], [], []; n_in = [0]
@@ -355,18 +393,24 @@ def mix_audio(tl, work, sources, stem, track=None, offset=0.0):
                 clip = w / f"orig_{s['key']}_{i}.wav"
                 dialogue.cut_clip(sources[b["film"]]["path"], b["t0"] + PAD, b["t0"] + b["dur"] - PAD, clip, PAD)
                 add(clip, s["start"] + b["at"], 1.1, voices)
-    fl.append("".join(f"[{l}]" for l in voices) + f"amix=inputs={len(voices)}:normalize=0,apad=whole_dur={tot},asplit=3[vo][k1][k2]")
+    fl.append("".join(f"[{l}]" for l in voices) + f"amix=inputs={len(voices)}:normalize=0,apad=whole_dur={tot}[vo]")
     si = inp("-i", str(stem))
-    fl.append(f"[{si}]aformat=sample_rates=48000:channel_layouts=stereo,apad=whole_dur={tot},volume=0.55[st0];[st0][k1]sidechaincompress=threshold=0.02:ratio=12:attack=10:release=250[stem]")
+    narr, olines = speech_spans(tl, vo)
+    write_env(w / "env_stem.wav", envelope(tot, [(x, STEM_UNDER_VO) for x in narr], STEM_OPEN))
+    write_env(w / "env_music.wav", envelope(tot, [(x, MUSIC_UNDER_VO) for x in narr] + [(x, MUSIC_UNDER_LINE) for x in olines], MUSIC_OPEN))
+    ei = inp("-i", str(w / "env_stem.wav")); em = inp("-i", str(w / "env_music.wav"))
+    fl.append(f"[{ei}]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,apad=whole_dur={tot}[es];"
+              f"[{em}]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,apad=whole_dur={tot}[em]")
+    fl.append(f"[{si}]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,apad=whole_dur={tot},volume=0.8[st0];[st0][es]amultiply[stem]")
     parts = [f"[{l}]" for l in sfx] + ["[vo]", "[stem]"]
     if track:
         a = inp("-ss", f"{offset:.3f}", "-i", str(track)); b = inp("-stream_loop", "-1", "-i", str(track))
         fl.append(f"[{a}]aformat=sample_rates=48000:channel_layouts=stereo[m0];[{b}]aformat=sample_rates=48000:channel_layouts=stereo[m1];"
-                  f"[m0][m1]concat=n=2:v=0:a=1,atrim=0:{tot},afade=t=in:d=0.3,afade=t=out:st={max(0, tot - 1.8)}:d=1.8,volume=0.62[mu];"
-                  f"[mu][k2]sidechaincompress=threshold=0.03:ratio=5:attack=15:release=350[music]")
+                  f"[m0][m1]concat=n=2:v=0:a=1,atrim=0:{tot},afade=t=in:d=0.3,afade=t=out:st={max(0, tot - 1.8)}:d=1.8,"
+                  f"aformat=sample_fmts=fltp,volume=0.8[mu];[mu][em]amultiply[music]")
     else:
         d = inp("-stream_loop", "-1", "-i", str(w / "drone.wav"))
-        fl.append(f"[{d}]atrim=0:{tot},volume=0.25[dr];[dr][k2]sidechaincompress=threshold=0.05:ratio=4[music]")
+        fl.append(f"[{d}]atrim=0:{tot},aformat=sample_fmts=fltp:channel_layouts=stereo,volume=0.3[dr];[dr][em]amultiply[music]")
     parts.append("[music]")
     fl.append("".join(parts) + f"amix=inputs={len(parts)}:normalize=0,alimiter=limit=0.95,asplit=2[mh][mv]")
     fl.append("[mh]loudnorm=I=-14:TP=-1.5:LRA=9,aresample=48000[oh]")
@@ -416,7 +460,7 @@ def build(ep, cfg, formats=("h", "v"), preview=False):
         results.append(render.render(fmt, tl, ep, metas, vo, cfg["brand"], base, work / f"video_{fmt}.mp4"))
     if preview: return results
     print("> sound"); stem = build_stem(jobs, work)
-    mixes = mix_audio(tl, work, sources, stem, track, offset)
+    mixes = mix_audio(tl, work, sources, stem, vo, track, offset)
     finals = []
     for fmt in formats:
         name = outdir / f"{slug}_{'16x9' if fmt == 'h' else '9x16'}.mp4"
