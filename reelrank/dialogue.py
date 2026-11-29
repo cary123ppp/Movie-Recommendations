@@ -46,12 +46,12 @@ def transcribe(trailer, cache_json):
     return lines
 
 
-def usable(lines, dur, min_len=0.7, max_len=4.8):
+def usable(lines, dur, min_len=0.7, max_len=3.8):
     lo, hi = dur * 0.03, dur * 0.95
     out = []
     for i, l in enumerate(lines):
         d = l["t1"] - l["t0"]; nw = len(l["text"].split())
-        if min_len <= d <= max_len and 2 <= nw <= 16 and l["conf"] >= 0.55 and lo <= l["t0"] <= hi:
+        if min_len <= d <= max_len and 2 <= nw <= 10 and l["conf"] >= 0.55 and lo <= l["t0"] <= hi:
             out.append(dict(l, id=i))
     return out
 

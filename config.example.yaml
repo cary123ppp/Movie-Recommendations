@@ -26,7 +26,8 @@ brand:
   name: REELRANK                   # change per account, e.g. FRIGHTRANK
   year: 2026                       # shown in the "Official Selection" laurel
 
-music: ""                          # optional path to a royalty-free track (mp3/wav); ducked under the voice
+music_dir: ""                      # folder with your background music, e.g. D:/BGM  (a track is picked per episode by mood)
+music: ""                          # optional: force one track (file name inside music_dir, or a full path)
 
 output_dir: output
 cache_dir: cache

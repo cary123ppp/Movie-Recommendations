@@ -27,7 +27,7 @@ def load_config(path=None):
     cfg.setdefault("output_dir", "output"); cfg.setdefault("cache_dir", "cache")
     for k in ("output_dir", "cache_dir"):
         cfg[k] = str((ROOT / cfg[k]) if not os.path.isabs(cfg[k]) else Path(cfg[k]))
-    if cfg.get("music") and not os.path.isabs(cfg["music"]):
+    if cfg.get("music") and not os.path.isabs(cfg["music"]) and (ROOT / cfg["music"]).exists():
         cfg["music"] = str(ROOT / cfg["music"])
     return cfg
 

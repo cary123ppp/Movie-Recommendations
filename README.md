@@ -14,7 +14,7 @@
 5. 在解说之间插入 2～4 秒的**电影原声台词**（画面和声音同步），开头还可以先放一句原声当"冷开场"；
 6. 让混剪画面**跟着解说内容走**：解说说到直升机，画面就是直升机；
 7. 按 ReelRank 的风格剪辑：电影节风格的片名卡（麦穗、星级、火星粒子）、快节奏混剪、金色字幕；
-8. 加上音效、背景低音，音量统一标准化到 -14 LUFS（YouTube 和 TikTok 的推荐响度）。
+8. 混音：背景音乐（自动避让人声）+ 预告片原声音效 + 处理过的配音 + 冲击音效；横屏版按 YouTube 标准 -14 LUFS，竖屏版按 TikTok 的习惯做得更响（-10 LUFS）。
 
 ---
 
@@ -177,7 +177,8 @@ python -m reelrank build episodes/horror_cant_sleep.yaml
 | `trailer_file` | 使用本地视频文件 | `trailer_file: ~/Downloads/spr.mp4` |
 | `use_range` | 只从预告片的这段时间里取镜头（单位：秒） | `use_range: [10, 120]` |
 | `exclude` | 跳过某几段（比如有字幕或不好的镜头） | `exclude: [[45, 52], [80, 84]]` |
-| `card_at` | 指定片名卡背景用第几秒的画面 | `card_at: 63.5` |
+| `hero_at` | 指定这部电影开场"高光镜头"（片名出现时的画面）用预告片第几秒 | `hero_at: 63.5` |
+| `tagline` | 片名下面的一句金色卖点（plan 会自动生成） | `tagline: "Six Men. One Endless Night."` |
 | `fact` | 片名卡右侧的信息（默认根据奥斯卡信息自动生成） | `fact: ["TRUE STORY", "BENGHAZI, 2012"]` |
 | `director` / `imdb` / `year` | 手动覆盖自动查到的信息 | `imdb: 8.6` |
 | `originals` | 原声台词。`[]` = 这部不要原声；只写 `quote` 会自动在预告片里找 | `originals: [{quote: "Earn this.", after_sentence: 4}]` |
@@ -197,6 +198,8 @@ python -m reelrank build episodes/xxx.yaml --config config_horror.yaml
 建议不同账号再换一个配音声音（`kokoro_voice`，例如 `am_adam`、`bm_george`），避免平台判定为批量重复内容。
 
 背景音乐：把免版权音乐（例如 YouTube 音频库里的）路径填到 `music:`，程序会在有人声时自动压低音乐音量。
+
+**背景音乐：** 在 `config.yaml` 里填 `music_dir: D:/BGM`（你的音乐文件夹）。每期由 DeepSeek 根据主题从文件名里挑一首，没填 DeepSeek key 时按关键词挑，例如"史诗/震撼/预告/燃"。程序会自动检测节拍，让剪辑点卡在节拍上，并把音乐最高潮的段落对准第 1 名出场。想指定某首，就在文案的 yaml 最上面写 `music: 破晓微光`（写文件名的一部分就行）。
 
 **config.yaml 里的相关开关：**
 ```yaml

@@ -22,12 +22,13 @@ def plan(a, cfg):
     metas, sources = pipeline.prepare_films(ep, cfg)
     pipeline.resolve_originals(ep, cfg, sources)
     out = dict(slug=ep["slug"], hook=ep["hook"], cold_open=False, films=[], outro=ep["outro"])
+    if ep.get("_music"): out["music"] = ep["_music"]
     if ep.get("_cold"):
         c = ep["_cold"]; rank = next(f["rank"] for f in ep["films"] if f["key"] == c["film"])
         out["cold_open"] = dict(film=rank, quote=c["quote"], at=[round(x, 2) for x in c["at"]])
     for f in ep["films"]:
         m = metas[f["key"]]
-        e = dict(rank=f["rank"], title=m.get("title", f["title"]), year=m.get("year") or f.get("year"), vo=f["vo"])
+        e = dict(rank=f["rank"], title=f["title"], year=m.get("year") or f.get("year"), tagline=f.get("tagline"), vo=f["vo"])
         if f.get("_orig"):
             e["originals"] = [dict(quote=o["quote"], at=[round(x, 2) for x in o["at"]], after_sentence=o["after_sentence"]) for o in f["_orig"]]
         else:

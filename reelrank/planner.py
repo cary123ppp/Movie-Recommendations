@@ -18,11 +18,13 @@ Rules:
   hook.overline (3-5 words, e.g. "War Movies That Feel"), hook.headline (1-3 words, the punchline, e.g. "TOO REAL"),
   hook.left / hook.right: two lines each, e.g. ["FOUR FILMS", "RANKED BY INTENSITY"], ["INSPIRED BY", "REAL BATTLES"] (max 3 words per line),
   outro.question: two lines, e.g. ["Which One", "HIT YOU HARDEST?"].
+- For every film write "tagline": a punchy on-screen line of 2-6 English words drawn from the narration's facts
+  (e.g. "Six Men. One Endless Night." / "53 Soldiers. 400 Enemies."). It is display text only, never narration.
 - slug: short snake_case name for the file.
 Return JSON only, shaped exactly like:
 {"slug": str, "hook": {"overline": str, "headline": str, "left": [str, str], "right": [str, str], "vo": str},
  "cold_open": {"quote": str} or null,
- "films": [{"rank": int, "title": str, "year": int, "vo": str, "originals": [{"quote": str, "after_sentence": int}]}],
+ "films": [{"rank": int, "title": str, "year": int, "tagline": str, "vo": str, "originals": [{"quote": str, "after_sentence": int}]}],
  "outro": {"question": [str, str], "vo": str}}"""
 
 
@@ -42,7 +44,7 @@ def write_episode(data, out_path):
     ep["cold_open"] = data.get("cold_open") or False
     ep["films"] = []
     for f in data["films"]:
-        e = dict(rank=int(f["rank"]), title=f["title"], year=int(f.get("year") or 0) or None, vo=f["vo"])
+        e = dict(rank=int(f["rank"]), title=f["title"], year=int(f.get("year") or 0) or None, tagline=f.get("tagline"), vo=f["vo"])
         if "originals" in f: e["originals"] = f["originals"]
         if f.get("fact"): e["fact"] = f["fact"]
         ep["films"].append({k: v for k, v in e.items() if v is not None})
