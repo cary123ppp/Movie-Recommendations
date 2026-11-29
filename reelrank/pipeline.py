@@ -384,8 +384,9 @@ def make_sfx(work):
 
 
 # mix levels (linear gain). Film sound and music are always there; they dip under the narration.
-STEM_OPEN, STEM_UNDER_VO = 1.0, 0.28        # trailer sound: full in gaps, about -11 dB under narration
-MUSIC_OPEN, MUSIC_UNDER_VO, MUSIC_UNDER_LINE = 0.75, 0.42, 0.28
+STEM_OPEN, STEM_UNDER_VO = 1.0, 0.2         # trailer sound: full in gaps, about -14 dB under narration
+MUSIC_OPEN, MUSIC_UNDER_VO, MUSIC_UNDER_LINE = 0.75, 0.32, 0.25
+STEM_PEAK = "acompressor=threshold=-22dB:ratio=5:attack=5:release=150"   # explosions can't jump over the voice
 RAMP = 0.12
 
 
@@ -421,9 +422,8 @@ def write_env(path, g, sr=1000):
     sf.write(str(path), g, sr, subtype="FLOAT")
 
 
-VO_FX = ("highpass=f=70,equalizer=f=110:t=q:w=1:g=3.5,equalizer=f=300:t=q:w=1:g=-2.5,equalizer=f=3000:t=q:w=1.2:g=4,"
-         "equalizer=f=8000:t=q:w=1:g=2,acompressor=threshold=-24dB:ratio=4.5:attack=3:release=70:makeup=4,"
-         "asoftclip=type=tanh:threshold=0.9")       # chest, presence, punch: a narrator that cuts through the music
+VO_FX = "highpass=f=70,acompressor=threshold=-20dB:ratio=2.5:attack=8:release=120:makeup=2"   # natural voice, steady level
+VO_GAIN = 1.25      # narration sits on top of film sound and music
 
 
 def mix_audio(tl, work, sources, stem, vo, track=None, offset=0.0):
@@ -441,7 +441,7 @@ def mix_audio(tl, work, sources, stem, vo, track=None, offset=0.0):
         if s["kind"] == "film": add(w / "whoosh.wav", max(0, s["start"] - 0.6), 0.5, sfx); add(w / "impact.wav", s["start"], 1.0, sfx)
         if s["kind"] == "outro": add(w / "impact.wav", s["start"] + s["list_at"], 0.8, sfx)
         for i, b in enumerate(s["blocks"]):
-            if b["type"] == "vo": add(w / f"vo_{b['key']}.wav", s["start"] + b["at"], 1.0, voices, VO_FX)
+            if b["type"] == "vo": add(w / f"vo_{b['key']}.wav", s["start"] + b["at"], VO_GAIN, voices, VO_FX)
             else:
                 clip = w / f"orig_{s['key']}_{i}.wav"
                 dialogue.cut_clip(sources[b["film"]]["dlg"]["path"], b["t0"] + PAD, b["t0"] + b["dur"] - PAD, clip, PAD)
@@ -454,7 +454,7 @@ def mix_audio(tl, work, sources, stem, vo, track=None, offset=0.0):
     ei = inp("-i", str(w / "env_stem.wav")); em = inp("-i", str(w / "env_music.wav"))
     fl.append(f"[{ei}]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,apad=whole_dur={tot}[es];"
               f"[{em}]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,apad=whole_dur={tot}[em]")
-    fl.append(f"[{si}]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,apad=whole_dur={tot},volume=0.8[st0];[st0][es]amultiply[stem]")
+    fl.append(f"[{si}]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,apad=whole_dur={tot},{STEM_PEAK},volume=0.8[st0];[st0][es]amultiply[stem]")
     parts = [f"[{l}]" for l in sfx] + ["[vo]", "[stem]"]
     if track:
         a = inp("-ss", f"{offset:.3f}", "-i", str(track)); b = inp("-stream_loop", "-1", "-i", str(track))
