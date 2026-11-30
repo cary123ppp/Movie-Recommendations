@@ -223,7 +223,11 @@ def plan_breaks(ep, sources, cfg):
         src = sources[f["key"]]; same = src["dlg"] is src
         avoid = [(o["at"][0] - 0.5, o["at"][1] + 0.5) for o in f["_orig"]] if same else []
         pk = Picker(src, cfg, avoid); moods = f.get("_moods") or []
+        given = f.get("pause_after") if isinstance(f.get("pause_after"), dict) else {}
+        given = {int(k): float(v) for k, v in given.items() if v}
         for k in f["_pauses"]:
+            if k in given:                                   # the editor chose the length (and will choose the picture)
+                f["_breaks"][k] = (0.0, given[k]); continue
             mood = moods[k - 1] if 0 < k <= len(moods) else "action"
             target = BREAK_TARGET.get(mood, 2.2) + (0.5 if f["rank"] == 1 else 0)
             f["_breaks"][k] = pk.pick_break(target)
@@ -423,6 +427,58 @@ def _split(a, b, L, beats, sec_start):
     return music.snap(bounds, local, a, b)
 
 
+def section_edit(sec, ep, films):
+    if sec["kind"] == "film": return films[sec["key"]].get("edit")
+    if sec["kind"] in ("hook", "outro"): return (ep.get(sec["kind"]) or {}).get("edit")
+    return None
+
+
+def resolve_use(use, sec, sources, films):
+    """'V1-012', 'V1-012@0.4', 'P03' (this film) or 'r3:V1-012' / '#3:V1-012' (another film; needed in hook/outro)."""
+    use = str(use).strip(); key = sec.get("key")
+    m = re.match(r"^(?:r|#)(\d+)\s*:\s*(.+)$", use)
+    if m:
+        key = next((k for k, f in films.items() if str(f["rank"]) == m.group(1)), None); use = m.group(2)
+    if key is None or key not in sources: return None
+    return resolve_pin(sources[key], use)
+
+
+def edl_jobs(sec, ep, sources, add, films):
+    """Cut a section exactly as the editor's list says: each item = which shot, and the moment (seconds into the section)
+    where the next item takes over. Returns False when the section has no list (the automatic editor is used)."""
+    edit = section_edit(sec, ep, films)
+    if not edit: return False
+    end = sec["list_at"] if sec["kind"] == "outro" else sec["dur"]
+    origs = [(b["at"], b["at"] + b["dur"]) for b in sec["blocks"] if b["type"] == "orig"]
+    name = sec.get("key", sec["kind"]); valid = []
+    for n, item in enumerate(edit):
+        item = item if isinstance(item, dict) else {"use": item}
+        r = resolve_use(item.get("use"), sec, sources, films)
+        if r: valid.append((item, r))
+        else: print(f"  ! {name} edit item {n + 1}: unknown shot {item.get('use')!r}, skipped")
+    if not valid: return False
+    a, art = 0.0, None
+    for n, (item, (src, t, _)) in enumerate(valid):
+        b = end if n == len(valid) - 1 else min(end, float(item.get("to", end)))
+        if n == len(valid) - 1 and item.get("to") is not None and float(item["to"]) < end - 0.05:
+            print(f"  ! {name}: the edit list stops at {float(item['to']):.2f}s but the section runs to {end:.2f}s; the last shot is held")
+        if b - a < 2 / FPS:
+            print(f"  ! {name} edit item {n + 1} ({item.get('use')}) gets no time (its 'to' is not after the previous one), skipped"); continue
+        kind = "full" if sec["kind"] in ("hook", "outro") else "mont"
+        cuts = sorted({a, b, *[x for o in origs for x in o if a < x < b]})          # original lines carry their own sound
+        for x, y in zip(cuts[:-1], cuts[1:]):
+            inside = any(o0 - 0.01 <= x and y <= o1 + 0.01 for o0, o1 in origs)
+            add(sec, kind, src, t + (x - a), x, y, audio=not inside, label=f"{n + 1}: {item.get('use')}")
+        if item.get("art"): art = a
+        a = b
+        if a >= end - 1e-3: break
+    if sec["kind"] == "outro":
+        top = sorted(ep["films"], key=lambda f: f["rank"])[0]; src = sources[top["key"]]
+        add(sec, "card", src, Picker(src, {"semantic_shots": False}).hero(), sec["list_at"], sec["dur"], audio=False)
+    if art is not None: sec["art_at"] = round(art, 3)
+    return True
+
+
 def build_jobs(ep, tl, vo, sources, cfg, beat_times):
     jobs = []; films = {f["key"]: f for f in ep["films"]}; keys = [f["key"] for f in ep["films"]]; top = keys[-1]
     pickers = {}
@@ -435,11 +491,13 @@ def build_jobs(ep, tl, vo, sources, cfg, beat_times):
             pickers[k] = Picker(sources[k], cfg, avoid)
         return pickers[k]
     def frames(sec, a, b): return round((sec["start"] + b) * FPS) - round((sec["start"] + a) * FPS)
-    def add(sec, kind, src, t, a, b, audio=True):
+    def add(sec, kind, src, t, a, b, audio=True, label=None):
         n = frames(sec, a, b)
-        if n > 0: jobs.append(dict(kind=kind, src=src, t=max(0.0, t), n=n, audio=audio, zin=len(jobs) % 2 == 0))
+        if n > 0: jobs.append(dict(kind=kind, src=src, t=max(0.0, t), n=n, audio=audio, zin=len(jobs) % 2 == 0,
+                                   sec=sec.get("key", sec["kind"]), a=round(a, 3), b=round(b, 3), label=label))
     for sec in tl["sections"]:
         S = sec["start"]
+        if edl_jobs(sec, ep, sources, add, films): continue
         if sec["kind"] == "cold":
             b = sec["blocks"][0]; add(sec, "mont", sources[b["film"]]["dlg"], b["t0"], 0, sec["dur"], audio=False); continue
         if sec["kind"] == "hook":
@@ -718,23 +776,35 @@ def choose_music(ep, cfg, tl):
     return track, off, beats
 
 
-def build(ep, cfg, formats=("h", "v"), preview=False):
+def stage(ep, cfg, quiet=False):
+    """Everything up to the shot list: films, sources, voice, timeline, music, shots. Shared by build / timing / draft."""
     if ep.get("voice"): cfg = dict(cfg, voice={**cfg["voice"], **ep["voice"]})       # per-episode voice (e.g. a Chinese version)
     if ep.get("language"): cfg = dict(cfg, voice={**cfg["voice"], "language": ep["language"]})
     slug = ep["slug"]; work = Path(cfg["cache_dir"]) / "work" / slug; work.mkdir(parents=True, exist_ok=True)
-    outdir = Path(cfg["output_dir"]); outdir.mkdir(parents=True, exist_ok=True)
     metas, sources = prepare_films(ep, cfg)
     resolve_originals(ep, cfg, sources)
     beats.annotate(cfg, ep, sentences, cfg["cache_dir"])
     for f in ep["films"]:
-        if f["_pauses"]: print(f"  #{f['rank']} dramatic pause after sentence {', '.join(map(str, f['_pauses']))}")
+        if f["_pauses"] and not quiet: print(f"  #{f['rank']} narration stops after sentence {', '.join(map(str, f['_pauses']))}")
     plan_breaks(ep, sources, cfg)
     print("> voice-over"); vo = voice.synth_all(voice_items(ep), cfg, work)
     tl = build_timeline(ep, vo)
     track, offset, beat_times = choose_music(ep, cfg, tl)
-    jobs = build_jobs(ep, tl, vo, sources, cfg, beat_times); fix_edges(jobs)
-    for j in jobs: j["push"] = bool(ep.get("push", False))
     (work / "timeline.json").write_text(json.dumps(tl, indent=1), encoding="utf-8")
+    return dict(ep=ep, cfg=cfg, work=work, metas=metas, sources=sources, vo=vo, tl=tl, track=track, offset=offset, beats=beat_times)
+
+
+def make_jobs(c):
+    jobs = build_jobs(c["ep"], c["tl"], c["vo"], c["sources"], c["cfg"], c["beats"]); fix_edges(jobs)
+    for j in jobs: j["push"] = bool(c["ep"].get("push", False))
+    return jobs
+
+
+def build(ep, cfg, formats=("h", "v"), preview=False):
+    c = stage(ep, cfg); cfg = c["cfg"]; work = c["work"]; slug = ep["slug"]
+    metas, sources, vo, tl, track, offset = c["metas"], c["sources"], c["vo"], c["tl"], c["track"], c["offset"]
+    outdir = Path(cfg["output_dir"]); outdir.mkdir(parents=True, exist_ok=True)
+    jobs = make_jobs(c)
     print(f"> timeline: {tl['total']:.1f}s, {len(jobs)} shots")
     results = []
     for fmt in formats:

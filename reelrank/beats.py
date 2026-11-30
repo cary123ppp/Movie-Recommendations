@@ -59,8 +59,10 @@ def annotate(cfg, ep, sentences_of, cache_dir):
             memo[key] = [moods, pauses]
         else:
             moods, pauses = heuristic(sents)
-        if "pause_after" in f and f["pause_after"] is not None: pauses = list(f["pause_after"])
+        given = "pause_after" in f and f["pause_after"] is not None
+        if given: pauses = [int(k) for k in f["pause_after"]]               # list, or {sentence: seconds}
         pauses = [p for p in pauses if 1 <= p < len(sents)]
+        if given or f.get("edit"): f["_moods"], f["_pauses"] = moods, pauses; continue     # the editor decided: no automatic extras
         if not pauses and not f.get("_orig") and len(sents) >= 4:
             pauses = heuristic(sents)[1] or [len(sents) // 2 + 1]           # every film gets at least one moment of pure film sound
         if len(pauses) == 1 and len(sents) >= 7 and not f.get("_orig"):           # long narration: a second breath

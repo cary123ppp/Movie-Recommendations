@@ -2,6 +2,8 @@
 
   python -m reelrank gather scripts/my_script.txt    download + index trailers, clips, stills -> materials/<slug>/ (see CODEX.md)
   python -m reelrank storyboard episodes/x.yaml      numbered sentences per film + which shots each uses (checks the shot ids)
+  python -m reelrank timing episodes/x.yaml          voice first, then the timing sheet the edit is cut against
+  python -m reelrank draft  episodes/x.yaml          plain draft of the edit + review sheets (every cut, its frames, the words)
   python -m reelrank review scripts/my_script.txt    script check: suggestions in scripts/my_script.review.md
   python -m reelrank plan  scripts/my_script.txt     free-form script -> episodes/<slug>.yaml (edit plan, review it)
   python -m reelrank check episodes/x.yaml           look up films + trailers only
@@ -82,7 +84,11 @@ def main():
     g.add_argument("script"); g.add_argument("--slug", default=None)
     sb = sub.add_parser("storyboard", help="list each film's numbered sentences and the shots pinned to them")
     sb.add_argument("episode")
-    for x in (r, p, b, c, g, sb): x.add_argument("--config", default=None)
+    tm = sub.add_parser("timing", help="make the voice-over and write the timing sheet (materials/<slug>/timing.md)")
+    tm.add_argument("episode")
+    dr = sub.add_parser("draft", help="render the edit as a plain draft + review sheets (materials/<slug>/draft/)")
+    dr.add_argument("episode")
+    for x in (r, p, b, c, g, sb, tm, dr): x.add_argument("--config", default=None)
     a = ap.parse_args()
     cfg = load_config(a.config)
     if a.cmd == "gather":
@@ -90,6 +96,12 @@ def main():
         return gather(cfg, a.script, a.slug)
     if a.cmd == "storyboard":
         return storyboard(a, cfg)
+    if a.cmd == "timing":
+        from . import pipeline, editplan
+        c = pipeline.stage(load_episode(a.episode), cfg); print("> timing sheet:", editplan.write_timing(c)); return
+    if a.cmd == "draft":
+        from . import editplan
+        return editplan.draft(load_episode(a.episode), cfg)
 
     if a.cmd == "plan":
         return plan(a, cfg)
