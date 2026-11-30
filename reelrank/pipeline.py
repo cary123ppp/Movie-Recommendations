@@ -1,5 +1,5 @@
 """Episode -> finished 16:9 (YouTube) and 9:16 (TikTok) videos."""
-import json, os, re, shutil
+import json, os, re, shutil, subprocess
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import numpy as np
@@ -63,7 +63,9 @@ def _source(path, f, key, skip):
     if subs and not f.get("crop"):
         crop = trailer.sub_crop(crop, info["w"], info["h"])
         print(f"  {Path(path).name}: burned-in subtitles found, cropping them off (hardsubs: false in the episode file to keep them)")
-    return dict(key=key, path=str(path), crop=crop, dur=info["dur"], prof=prof, shots=prof["shots"], use_range=f.get("use_range"),
+    logo = None if f.get("logo") is False else trailer.find_logo(path, crop, info["w"], info["h"])
+    if logo: print(f"  {Path(path).name}: watermark found in a corner, removing it (logo: false in the episode file to keep it)")
+    return dict(key=key, path=str(path), crop=crop, delogo=logo, dur=info["dur"], prof=prof, shots=prof["shots"], use_range=f.get("use_range"),
                 exclude=[tuple(x) for x in f.get("exclude", [])], hero_at=f.get("hero_at", f.get("card_at")), skip=skip,
                 lines=None, audio=dialogue.has_audio(path), lufs=trailer.loudness(path, info["dur"] * 0.1 if info["dur"] > 900 else 0.0))
 
@@ -268,6 +270,7 @@ class Picker:
             bad[max(0, int(a * r)):int(b * r) + 1] = True
         self.cbad = np.r_[0, np.cumsum(bad)]
         self.cuts = np.where(p["cut"])[0] / r
+        cflag = p["cut"].astype(int); self.cmicro = np.r_[0, np.cumsum(cflag[1:] & cflag[:-1])]       # back-to-back cuts = flicker
         d = p["diff"]; self.cm = np.r_[0, np.cumsum(d)]; self.mmu, self.msd = float(d.mean()), float(d.std() + 1e-6)
         ld = p.get("impact", p["loud"]); self.cl = np.r_[0, np.cumsum(ld)]; self.lmu, self.lsd = float(ld.mean()), float(ld.std() + 1e-6)
         lu = p["luma"]; self.clu = np.r_[0, np.cumsum(lu)]
@@ -318,6 +321,11 @@ class Picker:
                 elif mode in ("tension", "emotion"): sc = -0.35 * abs(m) - 0.5 * nc
                 else: sc = 0.3 * m
                 sc -= st["bad"] * 0.5
+                if mode not in ("emotion", "hero") and st["luma"] < 45: sc -= 1.0          # murky shots read as dead air
+                i0, i1 = self._i(t), min(len(self.cmicro) - 1, self._i(t + L))
+                flick = self.cmicro[i1] - self.cmicro[i0]
+                if flick: sc -= (0.3 if mode == "action" else 0.8) * flick                 # stretches full of the trailer's own flash cuts
+                if mode in ("action", "info", "loud") and st["motion"] < -0.7: sc -= 0.5   # and so do static ones
                 if self.emb is not None:
                     i = self._shot(t)
                     if i is not None:
@@ -380,7 +388,7 @@ def _spoken(sec, vo):
     return spans
 
 
-def _runs(a, b, spans, moods, speed, beat_times, sec_start):
+def _runs(a, b, spans, moods, speed, beat_times, sec_start, phrases=()):
     """Split [a, b] into stretches: a new stretch at every sentence start, long sentences split by their mood.
     Returns [(a, b, mood, sentence)]."""
     def which(tm):
@@ -393,6 +401,12 @@ def _runs(a, b, spans, moods, speed, beat_times, sec_start):
         n = max(1, round((y - x) / (beats.RUN[mood] * speed)))
         out += [x + (y - x) * k / n for k in range(n)]
     bounds = music.snap(out + [b], [t - sec_start for t in beat_times if sec_start + a < t < sec_start + b], a, b, min_len=0.7)
+    if phrases:                                # cut where the caption changes, so picture and narration breathe together
+        bb = list(bounds)
+        for k in range(1, len(bb) - 1):
+            near = [p for p in phrases if abs(p - bb[k]) <= 0.45 and bb[k - 1] + 0.7 <= p <= bb[k + 1] - 0.7]
+            if near: bb[k] = min(near, key=lambda p: abs(p - bb[k]))
+        bounds = bb
     res = []
     for x, y in zip(bounds[:-1], bounds[1:]):
         i = which((x + y) / 2); res.append((x, y, moods[i] if spans else "info", spans[i][2] if spans else "", i + 1))
@@ -441,6 +455,7 @@ def build_jobs(ep, tl, vo, sources, cfg, beat_times):
         k = sec["key"]; src = sources[k]; pk = picker(k); f = films[k]
         prog = keys.index(k) / max(1, len(keys) - 1); speed = SPEED_FIRST + (SPEED_LAST - SPEED_FIRST) * prog
         spans = _spoken(sec, vo); moods = f.get("_moods") or []
+        phrases = sorted(b["at"] + c[0] for b in sec["blocks"] if b["type"] == "vo" for c in render._chunks(vo[b["key"]]["words"]))
         if len(moods) != len(spans): moods = beats.heuristic([sp[2] for sp in spans])[0]
         h0 = (f.get("shots") or {}).get(0) or (f.get("shots") or {}).get("0")
         hp = resolve_pin(src, h0[0]) if h0 else None
@@ -449,7 +464,7 @@ def build_jobs(ep, tl, vo, sources, cfg, beat_times):
         segs, x = [], HERO
         for b in sorted([b for b in sec["blocks"] if b["type"] in ("orig", "brk")], key=lambda b: b["at"]) + [None]:
             end = b["at"] if b else sec["dur"]
-            if end - x > 0.05: segs += [("m",) + r for r in _runs(x, end, spans, moods, speed, beat_times, S)]
+            if end - x > 0.05: segs += [("m",) + r for r in _runs(x, end, spans, moods, speed, beat_times, S, phrases)]
             if b: segs.append((b["type"], b["at"], b["at"] + b["dur"], b, "", None)); x = b["at"] + b["dur"]
         pins = {int(k): v for k, v in (f.get("shots") or {}).items() if v}
         merged = []                                  # a sentence with pinned shots is cut over its whole span
@@ -485,12 +500,41 @@ def build_jobs(ep, tl, vo, sources, cfg, beat_times):
 
 
 # ---------------------------------------------------------------- footage
+def _src_vf(src):
+    """Same frame selection everywhere: crop, then a fixed 30 fps grid starting at the seek point."""
+    return (f"crop={src['crop']}," if src.get("crop") else "") + f"fps={FPS}"
+
+
+def fix_edges(jobs, edge=3, reach=12):
+    """Frame-accurate clip edges: no clip may start or end within `edge` frames of one of the trailer's own cuts
+    (that is what shows up as a 1-2 frame flash of the neighbouring shot). Each clip is moved by the smallest
+    shift (up to `reach` frames either way) that keeps both ends clean. Frames are read exactly as the render reads them."""
+    def bad_edges(j, t):
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{t:.3f}", "-i", j["src"]["path"], "-vf", _src_vf(j["src"]) + ",scale=48:27,format=gray",
+                              "-frames:v", str(j["n"]), "-f", "rawvideo", "-"], capture_output=True).stdout
+        k = len(raw) // (48 * 27)
+        if k < 4: return False
+        x = np.frombuffer(raw[:k * 48 * 27], np.uint8).reshape(k, 27, 48).astype(np.float32)
+        d = np.r_[0, np.abs(np.diff(x, axis=0)).mean((1, 2))]; thr = max(24, 4 * (np.median(d) + 1))
+        return any(d[i] > thr for i in list(range(1, min(k, edge + 1))) + list(range(max(1, k - edge), k)))
+    def one(j):
+        if j["src"].get("still") or j["n"] < 2 * edge + 4 or not bad_edges(j, j["t"]): return False
+        for k in sorted(range(-reach, reach + 1), key=abs)[1:]:
+            t = j["t"] + k / FPS
+            if t >= 0 and not bad_edges(j, t): j["t"] = t; return True
+        return False
+    with ThreadPoolExecutor(max(1, min(4, (os.cpu_count() or 2)))) as ex:
+        n = sum(1 for m in ex.map(one, jobs) if m)
+    if n: print(f"  edges: moved {n} clip(s) a few frames so no stray frame of a neighbouring shot gets in")
+
+
 def build_base(fmt, jobs, work):
     cdir = Path(work) / f"clips_{fmt}"; shutil.rmtree(cdir, ignore_errors=True); cdir.mkdir(parents=True)
     def one(i_j):
         i, j = i_j; out = cdir / f"c{i:03d}.mp4"
         kind = "mont" if (fmt == "h" and j["kind"] == "full") else j["kind"]
-        vf = (f"crop={j['src']['crop']}," if j["src"].get("crop") else "") + shape(fmt, kind, j["n"] / FPS, j["zin"]) + ",format=yuv420p"
+        vf = ("" if j["src"].get("still") else _src_vf(j["src"]) + ",") + (f"{j['src']['delogo']}," if j["src"].get("delogo") else "") + \
+             shape(fmt, kind, j["n"] / FPS, j["zin"]) + ",format=yuv420p"
         inp = ["-loop", "1", "-framerate", str(FPS), "-i", j["src"]["path"]] if j["src"].get("still") else ["-ss", f"{j['t']:.3f}", "-i", j["src"]["path"]]
         run(["ffmpeg", "-v", "error", "-y", *inp, "-filter_complex", vf, "-r", str(FPS), "-frames:v", str(j["n"]),
              "-an", "-c:v", "libx264", "-crf", "17", "-preset", "veryfast", "-pix_fmt", "yuv420p", str(out) + ".tmp.mp4"])
@@ -684,7 +728,7 @@ def build(ep, cfg, formats=("h", "v"), preview=False):
     print("> voice-over"); vo = voice.synth_all(voice_items(ep), cfg, work)
     tl = build_timeline(ep, vo)
     track, offset, beat_times = choose_music(ep, cfg, tl)
-    jobs = build_jobs(ep, tl, vo, sources, cfg, beat_times)
+    jobs = build_jobs(ep, tl, vo, sources, cfg, beat_times); fix_edges(jobs)
     (work / "timeline.json").write_text(json.dumps(tl, indent=1), encoding="utf-8")
     print(f"> timeline: {tl['total']:.1f}s, {len(jobs)} shots")
     results = []

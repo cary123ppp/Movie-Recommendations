@@ -93,6 +93,7 @@ def stills(cfg, tmdb_id, folder):
 def index_video(path, vid, sub_lines, cfg):
     info = trailer.probe(path); crop = trailer.detect_crop(path, info["dur"]); prof = trailer.profile(path, crop)
     if prof["subs"]: crop = trailer.sub_crop(crop, info["w"], info["h"])
+    logo = trailer.find_logo(path, crop, info["w"], info["h"])
     if not sub_lines and dialogue.has_audio(path):
         try:
             cache = Path(cfg["cache_dir"]) / "dialogue" / (Path(path).stem + ".json"); cache.parent.mkdir(parents=True, exist_ok=True)
@@ -109,24 +110,24 @@ def index_video(path, vid, sub_lines, cfg):
         said = " ".join(t for s0, s1, t in sub_lines if s0 < b and s1 > a)
         shots.append(dict(id=f"{vid}-{len(shots) + 1:03d}", src=vid, t0=round(a, 2), t1=round(b, 2), dur=round(b - a, 2),
                           impact=round(float(imp[i0:i1].mean()), 2), motion=round(sh["motion"], 1), said=said[:160]))
-    return dict(id=vid, path=str(path), crop=crop, dur=round(dur, 2), hardsubs=bool(prof["subs"])), shots
+    return dict(id=vid, path=str(path), crop=crop, dur=round(dur, 2), hardsubs=bool(prof["subs"]), delogo=logo), shots
 
 
-def _frame(path, t, crop, size):
-    vf = (f"crop={crop}," if crop else "") + f"scale={size[0]}:{size[1]}:force_original_aspect_ratio=increase,crop={size[0]}:{size[1]}"
+def _frame(path, t, crop, size, logo=None):
+    vf = (f"crop={crop}," if crop else "") + (f"{logo}," if logo else "") + f"scale={size[0]}:{size[1]}:force_original_aspect_ratio=increase,crop={size[0]}:{size[1]}"
     raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{t:.2f}", "-i", str(path), "-frames:v", "1", "-vf", vf, "-f", "rawvideo",
                           "-pix_fmt", "rgb24", "-"], capture_output=True).stdout
     if len(raw) < size[0] * size[1] * 3: return Image.new("RGB", size, (30, 30, 30))
     return Image.frombuffer("RGB", size, raw[:size[0] * size[1] * 3])
 
 
-def _thumb(path, t0, t1, crop):
+def _thumb(path, t0, t1, crop, logo=None):
     """Big middle frame + a strip of start / middle / end, so a shot that changes inside is visible."""
     im = Image.new("RGB", (THUMB[0], THUMB[1] + STRIP), (12, 12, 12))
-    im.paste(_frame(path, (t0 + t1) / 2, crop, THUMB), (0, 0))
+    im.paste(_frame(path, (t0 + t1) / 2, crop, THUMB, logo), (0, 0))
     w = THUMB[0] // 3
     for k, t in enumerate((t0 + 0.08, (t0 + t1) / 2, t1 - 0.1)):
-        im.paste(_frame(path, t, crop, (w - 2, STRIP - 2)), (k * w + 1, THUMB[1] + 1))
+        im.paste(_frame(path, t, crop, (w - 2, STRIP - 2), logo), (k * w + 1, THUMB[1] + 1))
     return im
 
 
@@ -181,7 +182,7 @@ def gather(cfg, script_path, slug=None):
         # contact sheets
         srcs = {s["id"]: s for s in sources}
         with ThreadPoolExecutor(4) as ex:
-            thumbs = list(ex.map(lambda s: _thumb(srcs[s["src"]]["path"], s["t0"], s["t1"], srcs[s["src"]]["crop"]), shots))
+            thumbs = list(ex.map(lambda s: _thumb(srcs[s["src"]]["path"], s["t0"], s["t1"], srcs[s["src"]]["crop"], srcs[s["src"]].get("delogo")), shots))
         cells = [(f"{s['id']}  {s['dur']:.1f}s" + ("  LOUD" if s["impact"] > 0.8 else ""), th) for s, th in zip(shots, thumbs)]
         cells += [(f"{st['id']}  still", Image.open(st["path"]).convert("RGB").resize(THUMB)) for st in still_list]
         sh_paths = sheets(cells, out / "sheets" / f"{key}") if cells else []

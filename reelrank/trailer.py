@@ -98,6 +98,37 @@ def hardsubs(path, crop=None):
     return bool(hit.mean() > 0.3)
 
 
+def find_logo(path, crop=None, w=None, h=None):
+    """A channel / studio watermark that sits still in a corner (Apple TV, Netflix, ...) -> ffmpeg delogo filter, or None.
+    Coordinates are in the cropped picture."""
+    if not (w and h):
+        i = probe(path); w, h = i["w"], i["h"]
+    cw, ch = (int(crop.split(":")[0]), int(crop.split(":")[1])) if crop else (w, h)
+    vf = (f"crop={crop}," if crop else "") + "fps=1,scale=256:144"
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-vf", vf, "-f", "rawvideo", "-pix_fmt", "gray", "-"], capture_output=True).stdout
+    n = len(raw) // (256 * 144)
+    if n < 12: return None
+    fr = np.frombuffer(raw[:n * 256 * 144], np.uint8).reshape(n, 144, 256).astype(np.float32)
+    fr = fr[int(n * 0.08): int(n * 0.9)]
+    med, std = np.median(fr, 0), fr.std(0)
+    stable = (np.abs(fr - med) < 14).mean(0)               # share of frames where the pixel looks exactly like its usual self
+    edge = np.zeros_like(med); edge[:, 1:] = np.abs(np.diff(med, axis=1)); edge[1:, :] = np.maximum(edge[1:, :], np.abs(np.diff(med, axis=0)))
+    still = (stable > 0.7) & (edge > 25) & (med > 90)       # the same bright, sharp shape in most frames
+    best = None
+    for (y0, y1, x0, x1) in ((0, 40, 0, 72), (0, 40, 184, 256), (104, 144, 0, 72), (104, 144, 184, 256)):
+        m = still[y0:y1, x0:x1]
+        if m.sum() < 12 or std[y0:y1, x0:x1].mean() < 15: continue   # the corner itself must be moving footage
+        ys, xs = np.where(m); bx0, bx1, by0, by1 = xs.min(), xs.max(), ys.min(), ys.max()
+        if (bx1 - bx0) * (by1 - by0) > 0.5 * (y1 - y0) * (x1 - x0): continue
+        score = m.sum()
+        if not best or score > best[0]: best = (score, x0 + bx0, y0 + by0, x0 + bx1, y0 + by1)
+    if not best: return None
+    _, a, b, c, d = best; sx, sy = cw / 256, ch / 144; pad = 4
+    X, Y = max(1, int((a - pad) * sx)), max(1, int((b - pad) * sy)); W_, H_ = int((c - a + 2 * pad) * sx), int((d - b + 2 * pad) * sy)
+    W_, H_ = min(W_, cw - X - 2), min(H_, ch - Y - 2)
+    return f"delogo=x={X}:y={Y}:w={W_}:h={H_}" if W_ > 4 and H_ > 4 else None
+
+
 def sub_crop(crop, w, h):
     """Crop that drops the bottom fifth (where burned-in subtitles sit), same aspect ratio."""
     cw, ch, cx, cy = map(int, crop.split(":")) if crop else (w, h, 0, 0)
