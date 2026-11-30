@@ -187,7 +187,8 @@ python -m reelrank build episodes/horror_cant_sleep.yaml
 | `movie_file` | 用你电脑上的电影正片做画面素材（镜头更多、更不重样）；原声台词仍从预告片里取 | `movie_file: D:/Movies/BlackHawkDown.mkv` |
 | `moods` | 每句话的节奏：`action` 快切 / `info` 中速 / `tension` 慢 / `emotion` 最慢（默认由 DeepSeek 自动判断） | `moods: [info, info, action, action, emotion]` |
 | `pause_after` | 在第几句后让解说停下、放一段原声，长度按那段原片自动定（默认自动选，每部至少一处） | `pause_after: [4]` |
-| `hardsubs` | 预告片自带硬字幕时程序会自动裁掉底部；写 `false` 保留原画面，`true` 强制裁掉 | `hardsubs: false` |
+| `hardsubs` | 预告片自带硬字幕默认保留；写 `true` 才会裁掉画面底部的字幕（画面会被放大） | `hardsubs: true` |
+| `logo` | 预告片角落的台标默认保留；写 `true` 才会抹掉 | `logo: true` |
 | `fact` | 片名卡右侧的信息（默认根据奥斯卡信息自动生成） | `fact: ["TRUE STORY", "BENGHAZI, 2012"]` |
 | `director` / `imdb` / `year` | 手动覆盖自动查到的信息 | `imdb: 8.6` |
 | `originals` | 原声台词。`[]` = 这部不要原声；只写 `quote` 会自动在预告片里找 | `originals: [{quote: "Earn this.", after_sentence: 4}]` |
@@ -310,3 +311,9 @@ voice:
 3. 改稿记录在 `materials/<名字>/rewrite_log.md`，配音检查在 `cache/work/<名字>/voice_check.md`。
 
 节目文件里每部片可以写 `shots:`，指定每句话用哪些镜头 / 剧照（编号来自缩略图表，`V2-005@1.5` 表示从该镜头第 1.5 秒开始，第 0 号是片名卡画面）。没写的句子由程序自动挑。
+
+### 原片画面不改尺寸
+
+预告片画面默认原样放进成片：不裁切、不放大、不推拉。比例和成片不一样时（比如电影宽银幕）补黑边。竖屏版每一段都是完整的 16:9 画面带；开头和结尾的背景是同一画面的模糊版，中间是完整原片。分析镜头时程序会在内部忽略黑边，只用于判断，不影响画面。
+
+想要缓慢推拉的动感，在节目文件顶层写 `push: true`。

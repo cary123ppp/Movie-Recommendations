@@ -91,9 +91,8 @@ def stills(cfg, tmdb_id, folder):
 
 # ---------------------------------------------------------------- analysis
 def index_video(path, vid, sub_lines, cfg):
-    info = trailer.probe(path); crop = trailer.detect_crop(path, info["dur"]); prof = trailer.profile(path, crop)
-    if prof["subs"]: crop = trailer.sub_crop(crop, info["w"], info["h"])
-    logo = trailer.find_logo(path, crop, info["w"], info["h"])
+    info = trailer.probe(path); acrop = trailer.detect_crop(path, info["dur"]); prof = trailer.profile(path, acrop)
+    crop, logo = None, None                     # thumbnails show the frame exactly as it will appear (whole, unchanged)
     if not sub_lines and dialogue.has_audio(path):
         try:
             cache = Path(cfg["cache_dir"]) / "dialogue" / (Path(path).stem + ".json"); cache.parent.mkdir(parents=True, exist_ok=True)
@@ -110,7 +109,7 @@ def index_video(path, vid, sub_lines, cfg):
         said = " ".join(t for s0, s1, t in sub_lines if s0 < b and s1 > a)
         shots.append(dict(id=f"{vid}-{len(shots) + 1:03d}", src=vid, t0=round(a, 2), t1=round(b, 2), dur=round(b - a, 2),
                           impact=round(float(imp[i0:i1].mean()), 2), motion=round(sh["motion"], 1), said=said[:160]))
-    return dict(id=vid, path=str(path), crop=crop, dur=round(dur, 2), hardsubs=bool(prof["subs"]), delogo=logo), shots
+    return dict(id=vid, path=str(path), crop=crop, acrop=acrop, dur=round(dur, 2), hardsubs=bool(prof["subs"]), delogo=logo), shots
 
 
 def _frame(path, t, crop, size, logo=None):

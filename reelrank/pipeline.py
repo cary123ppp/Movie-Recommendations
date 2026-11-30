@@ -27,19 +27,23 @@ def _zp(w, h, d, zin):
     return f"zoompan=z='{z}':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d=1:s={w}x{h}:fps={FPS}"
 
 
-def shape(fmt, kind, d, zin):
-    """ffmpeg filter for one clip. kind: mont (main picture), full (9:16 full-bleed), card (blurred background)."""
+def shape(fmt, kind, d, zin, push=False, bgcrop=None):
+    """ffmpeg filter for one clip. The trailer frame is never cropped or enlarged: it is fitted whole (black bars where
+    the shape differs). kind: mont (the picture), full (9:16 hook/outro: whole picture over a blurred copy of itself),
+    card (blurred background for the ranking card). push=True adds a slow 6% push-in/out."""
+    bc = f"crop={bgcrop}," if bgcrop else ""
+    def fit(w, h): return f"scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:black,setsar=1"
+    zp = lambda w, h: (f",{_zp(w, h, d, zin)}" if push else "")
     if kind == "card":
-        if fmt == "h": return f"crop='min(iw,ih*16/9)':'min(ih,iw*9/16)',scale=1920:1080,gblur=sigma=6,eq=saturation=0.7,{WARM},vignette=PI/3.2"
-        return f"crop='min(iw,ih*9/16)':ih,scale=1080:1920,gblur=sigma=8,eq=saturation=0.7,{WARM},vignette=PI/3.2"
+        if fmt == "h": return f"{bc}scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,gblur=sigma=6,eq=saturation=0.7,{WARM},vignette=PI/3.2"
+        return f"{bc}scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,gblur=sigma=8,eq=saturation=0.7,{WARM},vignette=PI/3.2"
     if fmt == "h":
-        return (f"crop='min(iw,ih*16/9)':'min(ih,iw*9/16)',scale=1920:1080,{_zp(1920, 1080, d, zin)},"
-                f"{GRADE},{GLOW},vignette=PI/5,noise=alls=3:allf=t")
+        return f"{fit(1920, 1080)}{zp(1920, 1080)},{GRADE},{GLOW},vignette=PI/5,noise=alls=3:allf=t"
     if kind == "full":
-        return (f"crop='min(iw,ih*9/16)':ih,scale=1080:1920,{_zp(1080, 1920, d, zin)},"
-                f"{GRADE},{GLOW},vignette=PI/4,noise=alls=3:allf=t")
-    return (f"crop='min(iw,ih*16/9)':'min(ih,iw*9/16)',scale=1080:608,{_zp(1080, 608, d, zin)},"
-            f"{GRADE},{GLOW},vignette=PI/6,noise=alls=3:allf=t,pad=1080:1920:0:690:black")
+        return (f"split[pa][pb];[pa]{bc}scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,gblur=sigma=26,"
+                f"eq=brightness=-0.12:saturation=0.8[pbg];[pb]{fit(1080, 608)}{zp(1080, 608)},{GRADE},{GLOW}[pfg];"
+                f"[pbg][pfg]overlay=0:690,noise=alls=3:allf=t")
+    return f"{fit(1080, 608)}{zp(1080, 608)},{GRADE},{GLOW},vignette=PI/6,noise=alls=3:allf=t,pad=1080:1920:0:690:black"
 
 
 def sentences(text):
@@ -57,15 +61,15 @@ def _join(ws):
 # ---------------------------------------------------------------- films, trailers, dialogue
 def _source(path, f, key, skip):
     info = trailer.probe(path)
-    crop = f.get("crop") or trailer.detect_crop(path, info["dur"])
-    prof = trailer.profile(path, crop)
-    subs = f.get("hardsubs", prof["subs"])
-    if subs and not f.get("crop"):
-        crop = trailer.sub_crop(crop, info["w"], info["h"])
-        print(f"  {Path(path).name}: burned-in subtitles found, cropping them off (hardsubs: false in the episode file to keep them)")
-    logo = None if f.get("logo") is False else trailer.find_logo(path, crop, info["w"], info["h"])
-    if logo: print(f"  {Path(path).name}: watermark found in a corner, removing it (logo: false in the episode file to keep it)")
-    return dict(key=key, path=str(path), crop=crop, delogo=logo, dur=info["dur"], prof=prof, shots=prof["shots"], use_range=f.get("use_range"),
+    acrop = f.get("crop") or trailer.detect_crop(path, info["dur"])      # for analysis only: black bars don't count as picture
+    prof = trailer.profile(path, acrop)
+    crop = f.get("crop")                                                  # the picture itself is shown whole unless asked
+    if f.get("hardsubs") is True:
+        crop = trailer.sub_crop(acrop, info["w"], info["h"]); print(f"  {Path(path).name}: cropping off burned-in subtitles (hardsubs: true)")
+    elif prof["subs"]:
+        print(f"  {Path(path).name}: has burned-in subtitles (kept; add hardsubs: true to this film to crop them off)")
+    logo = trailer.find_logo(path, crop or acrop, info["w"], info["h"]) if f.get("logo") is True else None
+    return dict(key=key, path=str(path), crop=crop, acrop=acrop, delogo=logo, dur=info["dur"], prof=prof, shots=prof["shots"], use_range=f.get("use_range"),
                 exclude=[tuple(x) for x in f.get("exclude", [])], hero_at=f.get("hero_at", f.get("card_at")), skip=skip,
                 lines=None, audio=dialogue.has_audio(path), lufs=trailer.loudness(path, info["dur"] * 0.1 if info["dur"] > 900 else 0.0))
 
@@ -79,7 +83,7 @@ def prepare_films(ep, cfg):
         m = movies.fetch_movie(cfg, f, cfg["cache_dir"]); metas[f["key"]] = m
         mf = mats.get(f["key"])
         if mf and mf["sources"] and not f.get("trailer_file") and not f.get("movie_file"):
-            f["trailer_file"] = mf["sources"][0]["path"]; f.setdefault("crop", mf["sources"][0].get("crop"))
+            f["trailer_file"] = mf["sources"][0]["path"]
         tpath = None
         if f.get("trailer_file"):
             tpath = Path(f["trailer_file"]).expanduser()
@@ -131,7 +135,7 @@ def resolve_pin(src, pid):
             if sh["src"] not in src["extra"]:
                 sd = next(x for x in mf["sources"] if x["id"] == sh["src"])
                 src["extra"][sh["src"]] = src if Path(sd["path"]) == Path(src["path"]) else \
-                    _source(Path(sd["path"]), {"crop": sd.get("crop")}, src["key"], (0.0, 0.0))
+                    _source(Path(sd["path"]), {}, src["key"], (0.0, 0.0))
             off = min(max(0.0, off), max(0.0, sh["t1"] - sh["t0"] - 0.5))
             return src["extra"][sh["src"]], sh["t0"] + 0.04 + off, sh["t1"] - sh["t0"] - 0.08 - off
     return None
@@ -285,7 +289,7 @@ class Picker:
             try:
                 cache = Path(cfg["cache_dir"]) / "clip" / (Path(src["path"]).stem + f"_{len(self.shots)}.npz")
                 cache.parent.mkdir(parents=True, exist_ok=True)
-                self.emb = semantic.shot_embeddings(src["path"], self.shots, src.get("crop"), cache)
+                self.emb = semantic.shot_embeddings(src["path"], self.shots, src.get("acrop") or src.get("crop"), cache)
                 self.act = self.emb @ semantic.text_embeddings([ACTION_TXT])[0]
             except Exception as e:
                 print("  (shot matching unavailable:", e, ")"); self.emb = None
@@ -534,7 +538,7 @@ def build_base(fmt, jobs, work):
         i, j = i_j; out = cdir / f"c{i:03d}.mp4"
         kind = "mont" if (fmt == "h" and j["kind"] == "full") else j["kind"]
         vf = ("" if j["src"].get("still") else _src_vf(j["src"]) + ",") + (f"{j['src']['delogo']}," if j["src"].get("delogo") else "") + \
-             shape(fmt, kind, j["n"] / FPS, j["zin"]) + ",format=yuv420p"
+             shape(fmt, kind, j["n"] / FPS, j["zin"], j.get("push", False), j["src"].get("acrop")) + ",format=yuv420p"
         inp = ["-loop", "1", "-framerate", str(FPS), "-i", j["src"]["path"]] if j["src"].get("still") else ["-ss", f"{j['t']:.3f}", "-i", j["src"]["path"]]
         run(["ffmpeg", "-v", "error", "-y", *inp, "-filter_complex", vf, "-r", str(FPS), "-frames:v", str(j["n"]),
              "-an", "-c:v", "libx264", "-crf", "17", "-preset", "veryfast", "-pix_fmt", "yuv420p", str(out) + ".tmp.mp4"])
@@ -729,6 +733,7 @@ def build(ep, cfg, formats=("h", "v"), preview=False):
     tl = build_timeline(ep, vo)
     track, offset, beat_times = choose_music(ep, cfg, tl)
     jobs = build_jobs(ep, tl, vo, sources, cfg, beat_times); fix_edges(jobs)
+    for j in jobs: j["push"] = bool(ep.get("push", False))
     (work / "timeline.json").write_text(json.dumps(tl, indent=1), encoding="utf-8")
     print(f"> timeline: {tl['total']:.1f}s, {len(jobs)} shots")
     results = []
