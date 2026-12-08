@@ -800,7 +800,7 @@ def make_jobs(c):
     return jobs
 
 
-def build(ep, cfg, formats=("h", "v"), preview=False):
+def build(ep, cfg, formats=("h",), preview=False):
     c = stage(ep, cfg); cfg = c["cfg"]; work = c["work"]; slug = ep["slug"]
     metas, sources, vo, tl, track, offset = c["metas"], c["sources"], c["vo"], c["tl"], c["track"], c["offset"]
     outdir = Path(cfg["output_dir"]); outdir.mkdir(parents=True, exist_ok=True)

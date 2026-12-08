@@ -7,7 +7,7 @@
   python -m reelrank review scripts/my_script.txt    script check: suggestions in scripts/my_script.review.md
   python -m reelrank plan  scripts/my_script.txt     free-form script -> episodes/<slug>.yaml (edit plan, review it)
   python -m reelrank check episodes/x.yaml           look up films + trailers only
-  python -m reelrank build episodes/x.yaml           make the 16:9 and 9:16 videos
+  python -m reelrank build episodes/x.yaml           make one 1920x1080 16:9 video
 """
 import argparse, sys, time
 from pathlib import Path
@@ -69,13 +69,13 @@ def storyboard(a, cfg):
 
 
 def main():
-    ap = argparse.ArgumentParser(prog="reelrank", description="Turn a ranking script into finished 16:9 and 9:16 videos.")
+    ap = argparse.ArgumentParser(prog="reelrank", description="Turn a ranking script into one finished 1920x1080 16:9 video.")
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("review", help="script check: DeepSeek suggestions, written next to the script (never edits it)")
     r.add_argument("script")
     p = sub.add_parser("plan", help="free-form script (.txt) -> editable episode plan (.yaml)")
     p.add_argument("script"); p.add_argument("--force", action="store_true", help="overwrite an existing plan with the same name")
-    b = sub.add_parser("build", help="make the videos")
+    b = sub.add_parser("build", help="make one 1080p video")
     b.add_argument("episode"); b.add_argument("--only", choices=["h", "v"], help="h = 16:9 only, v = 9:16 only")
     b.add_argument("--preview", action="store_true", help="render a few still frames instead of the full video (fast check)")
     c = sub.add_parser("check", help="look up the films and trailers without rendering")
@@ -124,7 +124,7 @@ def main():
         return
     from .pipeline import build
     t0 = time.time()
-    out = build(ep, cfg, formats=[a.only] if a.only else ["h", "v"], preview=a.preview)
+    out = build(ep, cfg, formats=[a.only] if a.only else ["h"], preview=a.preview)
     print(f"\nDone in {(time.time() - t0) / 60:.1f} min:")
     for p_ in out: print("  ", p_)
 

@@ -104,8 +104,7 @@ python -m reelrank draft episodes/<名字>.yaml
 python -m reelrank build episodes/<名字>.yaml
 ```
 
-导出 360p 预览：
-`ffmpeg -i output/<名字>_16x9.mp4 -vf scale=-2:360 -c:v libx264 -crf 26 -c:a aac -b:a 128k output/<名字>_16x9_360p.mp4`
+最终只交付 `output/<名字>_16x9.mp4`，1920×1080 横屏成片。不要另外导出竖屏、360p、对比版或其他成片版本。第 6 步的内部草稿审核流程保持不变。
 
 汇报（中文，简短）：
 - 成片时长；
